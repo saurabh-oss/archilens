@@ -42,6 +42,11 @@ def _modules(repo: Path) -> list[str]:
     return sorted(n.id.removeprefix("module:") for n in snap.get_module_nodes())
 
 
+def _class_names(repo: Path) -> set[str]:
+    snap = analyze_repository(repo, ArchiLensConfig(), use_ai=False)
+    return {n.name for n in snap.nodes if n.id.startswith("class:")}
+
+
 # ---------------------------------------------------------------------------
 # Python
 # ---------------------------------------------------------------------------
@@ -195,6 +200,72 @@ class TestJava:
             (f"{base}/orders", f"{base}/payments"),
             (f"{base}/orders", f"{base}/util"),
         }
+
+
+# ---------------------------------------------------------------------------
+# Kotlin
+# ---------------------------------------------------------------------------
+
+
+class TestKotlin:
+    def test_issue_example_orders_depend_on_billing(self, tmp_path):
+        # The worked example from the Kotlin support issue: modules are found
+        # from the Kotlin source root, and the import becomes a dependency.
+        base = "src/main/kotlin/com/acme"
+        repo = _repo(tmp_path, {
+            f"{base}/orders/OrderService.kt": (
+                "package com.acme.orders\n\n"
+                "import com.acme.billing.Invoice\n\n"
+                "class OrderService { fun place() = Invoice() }\n"
+            ),
+            f"{base}/billing/Invoice.kt": "package com.acme.billing\n\nclass Invoice\n",
+        })
+        assert _modules(repo) == [f"{base}/billing", f"{base}/orders"]
+        assert _edges(repo) == {(f"{base}/orders", f"{base}/billing")}
+        assert _class_names(repo) == {"OrderService", "Invoice"}
+
+    def test_kotlin_file_imports_a_java_class(self, tmp_path):
+        repo = _repo(tmp_path, {
+            "src/main/kotlin/com/acme/orders/OrderService.kt": (
+                "package com.acme.orders\n\n"
+                "import com.acme.billing.Invoice\n\n"
+                "class OrderService { fun place() = Invoice() }\n"
+            ),
+            "src/main/java/com/acme/billing/Invoice.java": "package com.acme.billing;\npublic class Invoice {}\n",
+        })
+        assert _edges(repo) == {("src/main/kotlin/com/acme/orders", "src/main/java/com/acme/billing")}
+
+    def test_java_file_imports_a_kotlin_class(self, tmp_path):
+        repo = _repo(tmp_path, {
+            "src/main/java/com/acme/orders/OrderService.java": (
+                "package com.acme.orders;\nimport com.acme.billing.Invoice;\npublic class OrderService {}\n"
+            ),
+            "src/main/kotlin/com/acme/billing/Invoice.kt": "package com.acme.billing\n\nclass Invoice\n",
+        })
+        assert _edges(repo) == {("src/main/java/com/acme/orders", "src/main/kotlin/com/acme/billing")}
+
+    def test_wildcard_import_resolves_to_the_package(self, tmp_path):
+        base = "src/main/kotlin/com/acme"
+        repo = _repo(tmp_path, {
+            f"{base}/orders/OrderService.kt": (
+                "package com.acme.orders\n\nimport com.acme.billing.*\n\nclass OrderService { fun place() = Invoice() }\n"
+            ),
+            f"{base}/billing/Invoice.kt": "package com.acme.billing\n\nclass Invoice\n",
+        })
+        assert _edges(repo) == {(f"{base}/orders", f"{base}/billing")}
+
+    def test_stdlib_and_third_party_imports_are_ignored(self, tmp_path):
+        repo = _repo(tmp_path, {
+            "src/main/kotlin/com/acme/orders/OrderService.kt": (
+                "package com.acme.orders\n\n"
+                "import kotlin.collections.List\n"
+                "import java.util.ArrayList\n"
+                "import org.springframework.stereotype.Service\n\n"
+                "class OrderService\n"
+            ),
+            "src/main/kotlin/com/acme/billing/Invoice.kt": "package com.acme.billing\n\nclass Invoice\n",
+        })
+        assert _edges(repo) == set()
 
 
 # ---------------------------------------------------------------------------
