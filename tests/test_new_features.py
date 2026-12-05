@@ -209,6 +209,34 @@ class TestTreeSitter:
 
         assert {c.name for c in result.classes} == {"Repo", "Singleton"}
 
+    def test_extracts_kotlin_private_functions_and_classes(self, tmp_path):
+        # Maintainer guidance on issue #31: a private fun carries a
+        # visibility_modifier child, so it needs its own fixture.
+        from archilens.analyzers.treesitter import extract_from_file
+
+        f = tmp_path / "Billing.kt"
+        f.write_text(
+            "package com.acme.billing\n\n"
+            "private fun helper() = 1\n\n"
+            "fun publicFun() = 2\n\n"
+            "class Invoice {\n"
+            "    private fun calc() = 1\n"
+            "    fun total() = 2\n"
+            "}\n\n"
+            "private class Secret\n"
+        )
+        result = extract_from_file(f, "kotlin", f.read_text())
+
+        assert result.used_treesitter
+        assert {c.name for c in result.classes} == {"Invoice", "Secret"}
+        funcs = {fn.name: fn.top_level for fn in result.functions}
+        assert funcs == {
+            "helper": True,
+            "publicFun": True,
+            "calc": False,
+            "total": False,
+        }
+
     def test_extracts_kotlin_inheritance_from_delegation_specifiers(self, tmp_path):
         from archilens.analyzers.treesitter import extract_from_file
 
