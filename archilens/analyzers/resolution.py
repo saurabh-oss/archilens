@@ -18,6 +18,10 @@ Supported:
   aliases, and workspace packages by their ``package.json`` name.
 - **Java**: fully qualified class imports, wildcard package imports and static
   imports, using each file's ``package`` declaration.
+- **Kotlin**: the same fully qualified imports as Java (a Kotlin import names a
+  package and a class), resolved against one shared JVM class index built from
+  both ``.java`` and ``.kt`` files, so mixed Java/Kotlin projects resolve
+  across the two languages.
 - **Go**: import paths under any ``go.mod`` module in the repository.
 """
 
@@ -39,6 +43,10 @@ _JS_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".d.ts", ".js", ".jsx", ".mjs",
 _JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 _JS_APP_MARKERS = frozenset({"package.json", "svelte.config.js", "svelte.config.ts", "svelte.config.mjs"})
 _JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
+_KOTLIN_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;?", re.MULTILINE)
+# Top-level Kotlin declarations that an import can name. A Kotlin file may hold
+# several of them (and its name need not match any), unlike a Java file.
+_KOTLIN_DECLARATION = re.compile(r"\b(?:class|interface|object)\s+([A-Za-z_]\w*)")
 _GO_MODULE = re.compile(r"^\s*module\s+(\S+)", re.MULTILINE)
 
 
@@ -74,7 +82,7 @@ class ImportResolver:
             {posixpath.dirname(p) for p in others if posixpath.basename(p) in _JS_APP_MARKERS}, key=len, reverse=True
         )
         self.go_modules = self._go_modules(p for p in others if posixpath.basename(p) == "go.mod")
-        self.java_classes, self.java_packages = self._java_index()
+        self.java_classes, self.java_packages = self._jvm_index()
 
     # ------------------------------------------------------------------
     # Entry point
@@ -88,6 +96,8 @@ class ImportResolver:
             if language in ("javascript", "typescript", "vue", "svelte"):
                 return self._js(imported, source_path)
             if language == "java":
+                return self._java(imported)
+            if language == "kotlin":
                 return self._java(imported)
             if language == "go":
                 return self._go(imported)
@@ -293,22 +303,31 @@ class ImportResolver:
         return None
 
     # ------------------------------------------------------------------
-    # Java
+    # Java and Kotlin (one shared JVM class index)
     # ------------------------------------------------------------------
 
-    def _java_index(self) -> tuple[dict[str, str], dict[str, list[str]]]:
+    def _jvm_index(self) -> tuple[dict[str, str], dict[str, list[str]]]:
         classes: dict[str, str] = {}
         packages: dict[str, list[str]] = {}
-        for path in sorted(p for p in self.files if p.endswith(".java")):
+        for path in sorted(p for p in self.files if p.endswith((".java", ".kt"))):
             try:
-                with open(self.repo_path / path, encoding="utf-8", errors="ignore") as fh:
-                    head = fh.read(8192)
+                text = (self.repo_path / path).read_text(encoding="utf-8", errors="ignore")
             except OSError:
                 continue
-            match = _JAVA_PACKAGE.search(head)
-            package = match.group(1) if match else ""
-            stem = posixpath.basename(path)[: -len(".java")]
-            classes[f"{package}.{stem}" if package else stem] = path
+            if path.endswith(".java"):
+                match = _JAVA_PACKAGE.search(text[:8192])
+                package = match.group(1) if match else ""
+                stem = posixpath.basename(path)[: -len(".java")]
+                classes[f"{package}.{stem}" if package else stem] = path
+            else:
+                match = _KOTLIN_PACKAGE.search(text[:8192])
+                package = match.group(1) if match else ""
+                # A Kotlin file may declare several top-level classes, interfaces
+                # and objects; index each one, plus the file name itself as Java does.
+                names = set(_KOTLIN_DECLARATION.findall(text))
+                names.add(posixpath.basename(path)[: -len(".kt")])
+                for name in sorted(names):
+                    classes[f"{package}.{name}" if package else name] = path
             packages.setdefault(package, []).append(path)
         return classes, packages
 

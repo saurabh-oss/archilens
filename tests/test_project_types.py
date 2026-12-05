@@ -118,7 +118,7 @@ class TestSingleFileComponents:
 class TestLanguagesNotAnalysedYet:
     def test_every_recognised_language_has_a_display_name(self):
         assert set(EXTENSION_MAP.values()) <= set(LANGUAGE_NAMES)
-        assert {"python", "javascript", "typescript", "java", "go", "vue", "svelte"} == set(ANALYZED_LANGUAGES)
+        assert {"python", "javascript", "typescript", "java", "kotlin", "go", "vue", "svelte"} == set(ANALYZED_LANGUAGES)
 
     def test_counts_only_non_test_files_in_unsupported_languages(self, tmp_path):
         repo = _repo(tmp_path, {

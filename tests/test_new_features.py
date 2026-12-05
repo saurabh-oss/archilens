@@ -182,6 +182,71 @@ class TestTreeSitter:
         result = extract_from_file(f, "cobol", f.read_text())
         assert not result.used_treesitter
 
+    def test_extracts_kotlin_imports_classes_and_functions(self, tmp_path):
+        from archilens.analyzers.treesitter import extract_from_file
+
+        f = tmp_path / "OrderService.kt"
+        f.write_text(
+            "package com.acme.orders\n\n"
+            "import com.acme.billing.Invoice\n\n"
+            "class OrderService { fun place() = Invoice() }\n\n"
+            "fun helper() = 1\n"
+        )
+        result = extract_from_file(f, "kotlin", f.read_text())
+
+        assert result.used_treesitter
+        assert {i.path for i in result.imports} == {"com.acme.billing.Invoice"}
+        assert {c.name for c in result.classes} == {"OrderService"}
+        funcs = {fn.name: fn.top_level for fn in result.functions}
+        assert funcs == {"place": False, "helper": True}
+
+    def test_extracts_kotlin_interface_and_object_as_classes(self, tmp_path):
+        from archilens.analyzers.treesitter import extract_from_file
+
+        f = tmp_path / "Types.kt"
+        f.write_text("interface Repo {\n    fun find(): Int\n}\n\nobject Singleton\n")
+        result = extract_from_file(f, "kotlin", f.read_text())
+
+        assert {c.name for c in result.classes} == {"Repo", "Singleton"}
+
+    def test_extracts_kotlin_private_functions_and_classes(self, tmp_path):
+        # Maintainer guidance on issue #31: a private fun carries a
+        # visibility_modifier child, so it needs its own fixture.
+        from archilens.analyzers.treesitter import extract_from_file
+
+        f = tmp_path / "Billing.kt"
+        f.write_text(
+            "package com.acme.billing\n\n"
+            "private fun helper() = 1\n\n"
+            "fun publicFun() = 2\n\n"
+            "class Invoice {\n"
+            "    private fun calc() = 1\n"
+            "    fun total() = 2\n"
+            "}\n\n"
+            "private class Secret\n"
+        )
+        result = extract_from_file(f, "kotlin", f.read_text())
+
+        assert result.used_treesitter
+        assert {c.name for c in result.classes} == {"Invoice", "Secret"}
+        funcs = {fn.name: fn.top_level for fn in result.functions}
+        assert funcs == {
+            "helper": True,
+            "publicFun": True,
+            "calc": False,
+            "total": False,
+        }
+
+    def test_extracts_kotlin_inheritance_from_delegation_specifiers(self, tmp_path):
+        from archilens.analyzers.treesitter import extract_from_file
+
+        f = tmp_path / "Order.kt"
+        f.write_text("data class Order(val id: Int) : Entity(), Named {\n    fun total() = id\n}\n")
+        result = extract_from_file(f, "kotlin", f.read_text())
+
+        order = next(c for c in result.classes if c.name == "Order")
+        assert order.bases == ["Entity", "Named"]
+
     def test_line_numbers_are_correct(self, tmp_path):
         from archilens.analyzers.treesitter import extract_from_file
 
