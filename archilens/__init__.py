@@ -9,7 +9,7 @@ business capability mapping.
 
 import os
 
-__version__ = "0.18.3"
+__version__ = "0.19.0"
 
 # Windows looks for a program in the current directory before PATH. ArchiLens runs `git`, and
 # its current directory is usually the repository being analysed, so a `git.exe` committed to

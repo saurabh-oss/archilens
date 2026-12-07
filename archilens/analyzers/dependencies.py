@@ -140,6 +140,8 @@ class FunctionInfo:
     parent_class: str | None = None
     #: Declared at the top of the file: not a method, and not nested in another function
     top_level: bool = False
+    #: Marked private by a keyword (Kotlin's ``private fun``)
+    private: bool = False
 
 
 def analyze_dependencies(
@@ -233,7 +235,7 @@ def analyze_dependencies(
     # Phase 3: Build component-level nodes (L2): classes, then files of functions
     module_nodes = {n.id: n for n in nodes}
     language_of = {f.relative_path: f.language for f in files}
-    functions_in = _functions_by_file(all_functions, language_of)
+    functions_in, has_public = _functions_by_file(all_functions, language_of)
     #: file -> the component nodes declared in it
     components_in: dict[str, list[ArchNode]] = {}
 
@@ -265,7 +267,7 @@ def analyze_dependencies(
         if any(c.node_type == NodeType.COMPONENT for c in declared):
             continue  # already the Vue/Svelte component above
         # Beside a class, private helpers alone are not a second component.
-        if declared and not _is_public(names[0], language_of.get(file_path, "")):
+        if declared and file_path not in has_public:
             continue
         add_component(
             ArchNode(
@@ -484,6 +486,7 @@ def _extract_functions(
                 file_path=source_file.relative_path,
                 line_number=fn.line,
                 top_level=fn.top_level,
+                private=fn.private,
             )
             for fn in ts_result.functions
         ]
@@ -507,35 +510,45 @@ def _extract_functions(
                     file_path=source_file.relative_path,
                     line_number=line_num,
                     top_level=source_file.language != "java" and not before[:1].isspace(),
+                    private="private" in prefix.split(),
                 )
             )
     return functions
 
 
-def _is_public(name: str, language: str) -> bool:
+def _is_public(fn: FunctionInfo, language: str) -> bool:
     """Whether a top-level function is part of its file's interface, by the language's convention."""
+    if fn.private:  # said outright, as Kotlin does
+        return False
     if language == "go":
-        return name[:1].isupper()
-    return not name.startswith("_")
+        return fn.name[:1].isupper()
+    return not fn.name.startswith("_")
 
 
-def _functions_by_file(functions: list[FunctionInfo], language_of: dict[str, str]) -> dict[str, list[str]]:
+def _functions_by_file(
+    functions: list[FunctionInfo], language_of: dict[str, str]
+) -> tuple[dict[str, list[str]], set[str]]:
     """
-    file -> names of its top-level functions, in source order: the public ones, or all of them
-    when none is public (a file of private helpers is still a part of its module). Methods and
-    nested functions are not the file's functions, so they are left out.
+    (file -> names of its top-level functions in source order, files that have a public one).
+
+    The names are the public ones, or all of them when none is public (a file of private
+    helpers is still a part of its module). Methods and nested functions are not the file's
+    functions, so they are left out.
     """
     by_file: dict[str, list[FunctionInfo]] = {}
     for fn in functions:
         if fn.top_level:
             by_file.setdefault(fn.file_path, []).append(fn)
     result: dict[str, list[str]] = {}
+    has_public: set[str] = set()
     for file_path, found in by_file.items():
         language = language_of.get(file_path, "")
         found.sort(key=lambda fn: fn.line_number)
-        public = [fn.name for fn in found if _is_public(fn.name, language)]
+        public = [fn.name for fn in found if _is_public(fn, language)]
+        if public:
+            has_public.add(file_path)
         result[file_path] = list(dict.fromkeys(public or [fn.name for fn in found]))
-    return result
+    return result, has_public
 
 
 def _file_component(components_in: dict[str, list[ArchNode]], file_path: str) -> str | None:

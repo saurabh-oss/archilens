@@ -9,6 +9,31 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.19.0] — 2026-12-08
+
+### Added
+- **Kotlin.** ArchiLens parses Kotlin with Tree-sitter and resolves its imports, so a Kotlin project
+  gets dependencies, components and rule checks where it used to get modules with nothing between
+  them. Contributed by [hiteshchouhan22](https://github.com/hiteshchouhan22) in
+  [#44](https://github.com/saurabh-oss/archilens/pull/44), for
+  [#31](https://github.com/saurabh-oss/archilens/issues/31).
+  - **One index for Kotlin and Java:** a Kotlin file can import a Java class and the other way
+    round, so mixed projects resolve across both languages.
+  - **Classes, interfaces and objects** are components, with inheritance read from Kotlin's
+    `class A : B(), C`. A file's top-level functions are a component, as in other languages.
+  - **Imports of top-level functions, extension functions, properties and type aliases resolve**
+    (`import com.acme.util.formatPrice`), not only imports of classes. On Now in Android that is
+    179 more imports and 49 more module dependencies than classes alone find.
+  - **`private fun` is private:** Kotlin says so with a keyword, not a leading underscore, and such
+    a function is not listed as part of its file's interface. `internal` counts as public.
+  - Third-party Kotlin imports reveal external systems through the JVM catalog
+    (`org.springframework.kafka` means Kafka).
+
+### Changed
+- The default install is 35 MB and 23 packages (was 31 MB and 22): the Kotlin grammar.
+
+---
+
 ## [0.18.3] — 2026-12-07
 
 A security release, from a review of the whole project. Upgrade if you run ArchiLens on
@@ -738,7 +763,8 @@ pointing at generated files not in the repository).
 - GitHub Action composite workflow
 - `.archilens.yml` configuration schema
 
-[Unreleased]: https://github.com/saurabh-oss/archilens/compare/v0.18.3...HEAD
+[Unreleased]: https://github.com/saurabh-oss/archilens/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/saurabh-oss/archilens/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/saurabh-oss/archilens/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/saurabh-oss/archilens/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/saurabh-oss/archilens/compare/v0.18.0...v0.18.1
