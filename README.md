@@ -47,8 +47,9 @@ capability. Corrections welcome — please open an issue.</sub>
 > - **Vue and Svelte** single-file components, read through their `<script>` blocks; each file is also a
 >   component on the L2 diagram;
 > - **Java**: packages, wildcard and static imports;
-> - **Kotlin**: packages and wildcard imports, resolved against the same JVM class index as Java, so
->   mixed Java/Kotlin projects resolve across both languages;
+> - **Kotlin**: imports of classes, objects, top-level and extension functions, properties and type
+>   aliases, and wildcard imports. Kotlin and Java share one index, so a mixed project resolves across
+>   both languages;
 > - **Go**: module paths.
 >
 > C#, Rust, Ruby, PHP, C/C++, Swift and Scala files are found and grouped into modules, but their
@@ -79,7 +80,7 @@ L3: Process Flows          ← Runtime request lifecycles (AI-inferred)
 ### Installation
 
 ```bash
-# From PyPI: static analysis, diagrams, diff, rules, history (no LLM, ~31 MB)
+# From PyPI: static analysis, diagrams, diff, rules, history (no LLM, ~35 MB)
 pip install archilens
 
 # Optional extras
@@ -517,7 +518,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the diff needs the base commit
-      - uses: saurabh-oss/archilens@v0.18.3
+      - uses: saurabh-oss/archilens@v0.19.0
         with:
           fail-on-violations: "true"   # fail the job on rules with action: "fail"
           # Optional AI review in the PR comment, billed to your own key:
@@ -528,7 +529,7 @@ jobs:
 | Input | Default | Meaning |
 |---|---|---|
 | `repo-path` | `.` | Repository to analyse |
-| `install` | `archilens` | What to `pip install`: pin a release such as `archilens==0.18.3` (recommended) |
+| `install` | `archilens` | What to `pip install`: pin a release such as `archilens==0.19.0` (recommended) |
 | `enable-ai` | `false` | `"true"` opens the PR comment with an AI review. One request per push, plus one per entry-point file the PR adds (at most two). Needs `anthropic-api-key`; rule checks and `fail-on-violations` never use AI |
 | `ai-diagrams` | `false` | With `enable-ai`, `"true"` also adds AI module summaries, process flows and patterns to the uploaded diagrams: about one request per module on every run |
 | `anthropic-api-key` | — | Passed as `ANTHROPIC_API_KEY`. Store it as a secret in your own repository: usage is billed to your key, and GitHub doesn't pass secrets to PRs from forks |
@@ -769,11 +770,12 @@ python scripts/render_check.py
 - [x] External systems detected from third-party imports, with no configuration
 - [x] Files of functions as components, and imports between the files of a module, on L2
 - [x] Example configs for Spring, Django and NestJS ([`docs/configs/`](docs/configs/))
+- [x] Kotlin, sharing one class index with Java
 
 **Next, in this order:**
 
-- [ ] Kotlin ([#31](https://github.com/saurabh-oss/archilens/issues/31), in review), then Rust
-      ([#30](https://github.com/saurabh-oss/archilens/issues/30), open for a contributor), C#, Ruby and PHP
+- [ ] Rust ([#30](https://github.com/saurabh-oss/archilens/issues/30), open for a contributor), then C#,
+      Ruby and PHP
 - [ ] A `layers` rule type: declare an ordered stack once instead of one forbidden-dependency rule per pair
 - [ ] GitLab merge-request comments, and SARIF output for code-scanning tools
 - [ ] Service-level views for repositories that hold several services

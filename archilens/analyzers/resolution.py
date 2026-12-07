@@ -44,10 +44,75 @@ _JS_TO_TS = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs
 _JS_APP_MARKERS = frozenset({"package.json", "svelte.config.js", "svelte.config.ts", "svelte.config.mjs"})
 _JAVA_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;", re.MULTILINE)
 _KOTLIN_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;?", re.MULTILINE)
-# Top-level Kotlin declarations that an import can name. A Kotlin file may hold
-# several of them (and its name need not match any), unlike a Java file.
-_KOTLIN_DECLARATION = re.compile(r"\b(?:class|interface|object)\s+([A-Za-z_]\w*)")
+#: Words that may stand before the keyword of a Kotlin declaration.
+_KOTLIN_MODIFIERS = frozenset(
+    [
+        "public",
+        "internal",
+        "private",
+        "protected",
+        "open",
+        "abstract",
+        "sealed",
+        "final",
+        "data",
+        "enum",
+        "annotation",
+        "value",
+        "inline",
+        "suspend",
+        "operator",
+        "infix",
+        "tailrec",
+        "external",
+        "const",
+        "lateinit",
+        "override",
+        "expect",
+        "actual",
+    ]
+)
+_KOTLIN_NAME = re.compile(r"[A-Za-z_]\w*")
+_KOTLIN_LAST_NAME = re.compile(r"`?([A-Za-z_]\w*)`?\s*$")
 _GO_MODULE = re.compile(r"^[ \t]*module[ \t]+(\S+)", re.MULTILINE)  # not \s*: quadratic on blank lines
+
+
+def _kotlin_declarations(text: str) -> tuple[set[str], set[str]]:
+    """
+    Names a Kotlin file declares at its top level: (classes, interfaces and objects; functions,
+    properties and type aliases). An import can name any of them.
+
+    Read line by line, from declarations that start a line: an indented one is a member, and
+    "class Foo" in a comment is not a declaration. Simple string work, so no file can make it slow.
+    """
+    types: set[str] = set()
+    others: set[str] = set()
+    for line in text.splitlines():
+        if not line or not (line[0].isalpha() or line[0] == "@") or len(line) > 1000:
+            continue
+        words = line.split()
+        while words and (words[0] in _KOTLIN_MODIFIERS or words[0].startswith("@")):
+            words.pop(0)  # modifiers and annotations before the keyword
+        if len(words) > 2 and words[0] == "fun" and words[1] == "interface":
+            words.pop(0)  # `fun interface Action`
+        if len(words) < 2:
+            continue
+        keyword, rest = words[0], " ".join(words[1:])
+        if keyword in ("class", "interface", "object", "typealias"):
+            name = _KOTLIN_NAME.match(rest)
+            if name:
+                (others if keyword == "typealias" else types).add(name.group())
+        elif keyword == "fun":
+            head = rest.split("(", 1)[0]  # before the parameters: `<T> List<T>.second`
+            name = _KOTLIN_LAST_NAME.search(head)
+            if name and "(" in rest:
+                others.add(name.group(1))
+        elif keyword in ("val", "var"):
+            head = rest.split("=", 1)[0].split(":", 1)[0]  # before the type or value: `String.shout`
+            name = _KOTLIN_LAST_NAME.search(head)
+            if name and not head.lstrip().startswith("("):  # not `val (a, b) = pair`
+                others.add(name.group(1))
+    return types, others
 
 
 @dataclass
@@ -310,24 +375,26 @@ class ImportResolver:
         classes: dict[str, str] = {}
         packages: dict[str, list[str]] = {}
         for path in sorted(p for p in self.files if p.endswith((".java", ".kt"))):
+            kotlin = path.endswith(".kt")
             try:
-                text = (self.repo_path / path).read_text(encoding="utf-8", errors="ignore")
+                with open(self.repo_path / path, encoding="utf-8", errors="ignore") as fh:
+                    # A Java file is named after its class, so its package line is all that is
+                    # needed; a Kotlin file is read whole for the declarations in it.
+                    text = fh.read() if kotlin else fh.read(8192)
             except OSError:
                 continue
-            if path.endswith(".java"):
-                match = _JAVA_PACKAGE.search(text[:8192])
-                package = match.group(1) if match else ""
-                stem = posixpath.basename(path)[: -len(".java")]
-                classes[f"{package}.{stem}" if package else stem] = path
-            else:
-                match = _KOTLIN_PACKAGE.search(text[:8192])
-                package = match.group(1) if match else ""
-                # A Kotlin file may declare several top-level classes, interfaces
-                # and objects; index each one, plus the file name itself as Java does.
-                names = set(_KOTLIN_DECLARATION.findall(text))
-                names.add(posixpath.basename(path)[: -len(".kt")])
-                for name in sorted(names):
-                    classes[f"{package}.{name}" if package else name] = path
+            match = (_KOTLIN_PACKAGE if kotlin else _JAVA_PACKAGE).search(text[:8192])
+            package = match.group(1) if match else ""
+            stem = posixpath.basename(path).rsplit(".", 1)[0]
+            types, others = _kotlin_declarations(text) if kotlin else (set(), set())
+            # A Kotlin file may declare several types, and its name need not match any; the
+            # file name is indexed too, as Java's is.
+            for name in sorted(types | {stem}):
+                classes[f"{package}.{name}" if package else name] = path
+            # An import may also name a top-level function, property or type alias
+            # (`import com.acme.util.formatPrice`). A type of the same name comes first.
+            for name in sorted(others):
+                classes.setdefault(f"{package}.{name}" if package else name, path)
             packages.setdefault(package, []).append(path)
         return classes, packages
 

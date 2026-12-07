@@ -112,7 +112,9 @@ Add Tree-sitter support for a new language (Ruby, Rust, C#, etc.):
 5. Functions: a file's top-level functions are one component on the L2 diagram. Check that
    `_is_top_level()` in `treesitter.py` leaves out the language's methods and nested functions (add
    its node types to `_ENCLOSING_SCOPES` if not), and teach `_is_public()` in
-   `archilens/analyzers/dependencies.py` how the language marks a private function.
+   `archilens/analyzers/dependencies.py` how the language marks a private function: by its name
+   (Python's `_helper`, Go's lower case) or by a keyword the parser reports (`TSFunction.private`,
+   as for Kotlin's `private fun`).
 6. Add the language to `IMPORT_PATTERNS` in `dependencies.py` (the regex fallback; its keys are also
    what stops ArchiLens saying the language is "not analysed"), and to `_ECOSYSTEM` in
    `archilens/analyzers/external.py` so its third-party imports can reveal external systems.

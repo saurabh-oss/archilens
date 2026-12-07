@@ -247,6 +247,8 @@ class TSFunction:
     line: int
     #: Declared at the top of the file: not a method, and not nested in another function
     top_level: bool = False
+    #: Marked private by a keyword (Kotlin's ``private fun``), where a name alone can't say so
+    private: bool = False
 
 
 @dataclass
@@ -368,7 +370,14 @@ def extract_from_file(
                 key = (name, line)
                 if key not in seen_fn:
                     seen_fn.add(key)
-                    result.functions.append(TSFunction(name=name, line=line, top_level=_is_top_level(node)))
+                    result.functions.append(
+                        TSFunction(
+                            name=name,
+                            line=line,
+                            top_level=_is_top_level(node),
+                            private=_is_private(node, source_bytes),
+                        )
+                    )
         except Exception as exc:
             logger.debug("Function query failed for %s (%s): %s", file_path, language, exc)
 
@@ -500,6 +509,19 @@ def _is_top_level(name_node: Any) -> bool:
             return False
         node = node.parent
     return True
+
+
+def _is_private(name_node: Any, source_bytes: bytes) -> bool:
+    """True when the declaration named by *name_node* carries a ``private`` visibility modifier (Kotlin)."""
+    definition = name_node.parent
+    if definition is None:
+        return False
+    for child in definition.children:
+        if child.type == "modifiers":
+            return any(
+                m.type == "visibility_modifier" and _node_text(m, source_bytes) == "private" for m in child.children
+            )
+    return False
 
 
 def _node_text(node: Any, source_bytes: bytes) -> str:
