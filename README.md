@@ -47,9 +47,11 @@ capability. Corrections welcome — please open an issue.</sub>
 > - **Vue and Svelte** single-file components, read through their `<script>` blocks; each file is also a
 >   component on the L2 diagram;
 > - **Java**: packages, wildcard and static imports;
+> - **Kotlin**: packages and wildcard imports, resolved against the same JVM class index as Java, so
+>   mixed Java/Kotlin projects resolve across both languages;
 > - **Go**: module paths.
 >
-> C#, Kotlin, Rust, Ruby, PHP, C/C++, Swift and Scala files are found and grouped into modules, but their
+> C#, Rust, Ruby, PHP, C/C++, Swift and Scala files are found and grouped into modules, but their
 > imports and classes are not read yet. ArchiLens says so, in `init`, in the `analyze` log and under the
 > module diagram, rather than drawing modules with nothing between them.
 
@@ -629,7 +631,7 @@ archilens/
 │   ├── analyzers/
 │   │   ├── discovery.py          # File discovery + language detection
 │   │   ├── layout.py             # Which directories are modules (source roots, workspaces)
-│   │   ├── treesitter.py         # Tree-sitter AST extraction (Python/JS/TS/Java/Go)
+│   │   ├── treesitter.py         # Tree-sitter AST extraction (Python/JS/TS/Java/Kotlin/Go)
 │   │   ├── embedded.py           # The <script> blocks of Vue and Svelte files
 │   │   ├── resolution.py         # Import string -> repository file, per language
 │   │   ├── dependencies.py       # The graph: modules, classes, files of functions, imports

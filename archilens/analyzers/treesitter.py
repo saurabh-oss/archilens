@@ -6,7 +6,7 @@ to regex patterns for languages without a tree-sitter grammar or when the
 tree-sitter packages are not installed.
 
 Supports tree-sitter >= 0.24 (QueryCursor-based API).
-Supported languages: Python, JavaScript, TypeScript, Java, Go.
+Supported languages: Python, JavaScript, TypeScript, Java, Go, Kotlin.
 """
 
 from __future__ import annotations
@@ -60,6 +60,11 @@ def _get_lang_parser(language: str) -> tuple[Any, Any] | None:
             import tree_sitter_java as _java
 
             lang_obj = Language(_java.language())
+
+        elif language == "kotlin":
+            import tree_sitter_kotlin as _kotlin
+
+            lang_obj = Language(_kotlin.language())
 
         elif language == "go":
             import tree_sitter_go as _go
@@ -120,6 +125,9 @@ _IMPORT_QUERIES: dict[str, str] = {
     "java": """
         (import_declaration) @stmt
     """,
+    "kotlin": """
+        (import) @stmt
+    """,
     "go": """
         [ (import_declaration) @stmt
           (import_spec) @stmt ]
@@ -141,6 +149,12 @@ _CLASS_QUERIES: dict[str, str] = {
         [ (class_declaration name: (identifier) @class_name)
           (interface_declaration name: (identifier) @class_name)
           (enum_declaration name: (identifier) @class_name) ]
+    """,
+    # In the Kotlin grammar an interface is a class_declaration too (its keyword
+    # child is "interface"), and a named singleton is an object_declaration.
+    "kotlin": """
+        [ (class_declaration name: (identifier) @class_name)
+          (object_declaration name: (identifier) @class_name) ]
     """,
     "go": """
         (type_declaration (type_spec name: (type_identifier) @class_name))
@@ -179,6 +193,9 @@ _FUNCTION_QUERIES: dict[str, str] = {
     "java": """
         (method_declaration name: (identifier) @func_name)
     """,
+    "kotlin": """
+        (function_declaration name: (identifier) @func_name)
+    """,
     "go": """
         [ (function_declaration name: (identifier) @func_name)
           (method_declaration name: (field_identifier) @func_name) ]
@@ -190,6 +207,19 @@ _PYTHON_BASES_QUERY = """
     (class_definition
       name: (identifier) @class_name
       superclasses: (argument_list (identifier) @base))
+"""
+
+# Kotlin-specific: supertypes sit in delegation specifiers (`class A : B(), C`).
+# Capture the whole user_type: it may be qualified (com.acme.Base) or generic
+# (Base<String>), and the simple name is taken from it in code.
+_KOTLIN_BASES_QUERY = """
+    (class_declaration
+      name: (identifier) @class_name
+      (delegation_specifiers
+        (delegation_specifier
+          [ (constructor_invocation (user_type) @base)
+            (user_type) @base
+            (explicit_delegation (user_type) @base) ])))
 """
 
 
@@ -295,6 +325,24 @@ def extract_from_file(
                     cn = _node_text(cn_nodes[0], source_bytes)
                     bases = [_node_text(b, source_bytes) for b in base_nodes]
                     bases_map.setdefault(cn, []).extend(bases)
+            for cls in result.classes:
+                if cls.name in bases_map:
+                    cls.bases = list(dict.fromkeys(bases_map[cls.name]))
+        except Exception as exc:
+            logger.debug("Base class query failed for %s: %s", file_path, exc)
+
+    # Kotlin: enrich with supertype names from the delegation specifiers
+    if language == "kotlin" and result.classes:
+        try:
+            bases_map = {}
+            for _, cap_dict in _query_matches(lang_obj, _KOTLIN_BASES_QUERY, tree.root_node):
+                cn_nodes = cap_dict.get("class_name", [])
+                base_nodes = cap_dict.get("base", [])
+                if cn_nodes:
+                    cn = _node_text(cn_nodes[0], source_bytes)
+                    # "com.acme.Base<String>" names the class Base
+                    bases = [_node_text(b, source_bytes).split("<")[0].rsplit(".", 1)[-1] for b in base_nodes]
+                    bases_map.setdefault(cn, []).extend(b for b in bases if b)
             for cls in result.classes:
                 if cls.name in bases_map:
                     cls.bases = list(dict.fromkeys(bases_map[cls.name]))
@@ -493,6 +541,11 @@ _IMPORT_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     "java": [
         # "import static a.b.C.m;" and "import a.b.*;" both name a class or package
         re.compile(r"import\s+(?:static\s+)?([\w.]+(?:\.\*)?)\s*;"),
+    ],
+    "kotlin": [
+        # Kotlin imports have no semicolon and may end in ".*" or carry an
+        # "as Alias" suffix; both name the imported class or package either way
+        re.compile(r"import\s+([\w]+(?:\.[\w]+)*(?:\.\*)?)"),
     ],
     "go": [
         re.compile(r'"([\w./\-]+)"'),

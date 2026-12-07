@@ -56,6 +56,9 @@ IMPORT_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     "java": [
         re.compile(r"^\s*import\s+([\w.]+);", re.MULTILINE),
     ],
+    "kotlin": [
+        re.compile(r"^\s*import\s+([\w]+(?:\.[\w]+)*(?:\.\*)?)", re.MULTILINE),
+    ],
     "go": [
         re.compile(r'"([\w./]+)"', re.MULTILINE),
     ],
@@ -75,6 +78,10 @@ CLASS_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     "java": [
         re.compile(r"class\s+(\w+)(?:\s+extends\s+(\w+))?(?:\s+implements\s+([\w,\s]+))?", re.MULTILINE),
     ],
+    "kotlin": [
+        # Kotlin supertypes follow a colon: "class A : B(), C"
+        re.compile(r"(?:class|interface|object)\s+(\w+)(?:\s*:\s*([\w.]+))?", re.MULTILINE),
+    ],
 }
 
 # Patterns for detecting function/method definitions
@@ -92,6 +99,9 @@ FUNCTION_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     ],
     "java": [
         re.compile(r"(?:public|private|protected|static|\s)+[\w<>\[\]]+\s+(\w+)\s*\(", re.MULTILINE),
+    ],
+    "kotlin": [
+        re.compile(r"\bfun\s+(?:<[^>]*>\s*)?(\w+)\s*\(", re.MULTILINE),
     ],
 }
 
