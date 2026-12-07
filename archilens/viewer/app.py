@@ -41,16 +41,22 @@ _CAP_COLORS = [
 ]
 
 
-def create_app(repo_path: str | Path, use_ai: bool = False) -> Flask:
+#: Names a browser on this machine uses for a server bound to loopback.
+_LOOPBACK_NAMES = frozenset({"127.0.0.1", "localhost", "[::1]"})
+
+
+def create_app(repo_path: str | Path, use_ai: bool = False, host: str = "127.0.0.1") -> Flask:
     """
     Create and configure the Flask application.
 
     Args:
         repo_path:  Repository root to analyse.
         use_ai:     Whether to enable AI-powered diagram enrichment.
+        host:       The interface the server will listen on. On loopback, requests
+                    addressed to any other host name are refused.
     """
     try:
-        from flask import Flask, jsonify, render_template_string
+        from flask import Flask, abort, jsonify, render_template_string, request
     except ImportError as exc:
         raise RuntimeError("Flask is required for the viewer. Install with: pip install archilens[viewer]") from exc
 
@@ -74,6 +80,26 @@ def create_app(repo_path: str | Path, use_ai: bool = False) -> Flask:
             config = load_config(repo_path)
             _cache["analysis"] = (analyze_repository(repo_path, config, use_ai=use_ai), config)
         return _cache["analysis"]
+
+    loopback_only = host in ("127.0.0.1", "localhost", "::1")
+
+    @app.before_request
+    def _refuse_other_hosts() -> None:
+        # DNS rebinding: a web page the developer has open can point its own host name at
+        # 127.0.0.1 and then read this API as "same origin". Its requests still carry that
+        # name in the Host header, so only the loopback names are answered.
+        if loopback_only:
+            name = request.host.lower()
+            name = name[: name.index("]") + 1] if name.startswith("[") else name.split(":", 1)[0]
+            if name not in _LOOPBACK_NAMES:
+                abort(403)
+
+    @app.after_request
+    def _security_headers(response: Response) -> Response:
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        return response
 
     # ------------------------------------------------------------------
     # Routes
@@ -281,9 +307,17 @@ def create_app(repo_path: str | Path, use_ai: bool = False) -> Flask:
         mapping = {_sanitize_for_mermaid(n.id): n.id for n in snapshot.get_module_nodes()}
         return jsonify(mapping)
 
-    @app.route("/api/refresh")
+    @app.route("/api/refresh", methods=["POST"])
     def refresh() -> Response:
-        """Clear the analysis cache and re-analyse on next request."""
+        """
+        Clear the analysis cache and re-analyse on next request.
+
+        A POST with a custom header: another site can make a browser send a GET (an
+        <img> is enough) or a plain form POST, but not this header, and re-analysis can
+        cost AI requests.
+        """
+        if request.headers.get("X-ArchiLens") != "refresh":
+            abort(403)
         _cache.clear()
         return jsonify({"status": "cache cleared"})
 
@@ -327,8 +361,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ArchiLens — {{ project_name }}</title>
-  <script src="https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/cytoscape@3/dist/cytoscape.min.js"></script>
+  <!-- Exact versions with integrity hashes: this page shows your repository, so a changed file on the CDN must not run. -->
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js" integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.35.0/dist/cytoscape.min.js" integrity="sha384-kp3V5E6ICGTVK17un/PMnK9szzrW0dQW+dEyUb3B7dKhimb1EVzqm1wZ/Ulo7BJf" crossorigin="anonymous"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -952,7 +987,7 @@ async function refreshAnalysis() {
   showLoading('Re-analysing repository...');
   currentId = null;
   if (_cy) { _cy.destroy(); _cy = null; }
-  await fetch('/api/refresh');
+  await fetch('/api/refresh', {method: 'POST', headers: {'X-ArchiLens': 'refresh'}});
   await boot();
 }
 

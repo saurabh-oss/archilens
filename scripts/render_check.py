@@ -179,14 +179,14 @@ RICH = {
 }
 
 HOSTILE = {
-    "project": 'Shop (demo) "v2": ünïcode; #1',
+    "project": 'Shop (demo) "v2": ünïcode; #1 100% %getenv("HOME") [[https://x.example]] $var ~a',
     "module_a": "Orders: core {v2}",
     "module_b": "Pay#ments; <EU>",
     "module_c": "3rd-party API (beta)",
     "cap_a": 'Order "Management": B2B',
     "cap_b": "Payments & {Refunds}; EU/UK",
     "summary_a": 'Handles "checkout" & order <state>; retries #3\nsecond line',
-    "summary_b": "Charges cards: Stripe | PayPal {fallback}",
+    "summary_b": "Charges 100% of cards: Stripe | PayPal {fallback} <img:https://x.example/b.png>",
     "class_1": "Repo<Order>",
     "class_2": "Base Service",
     "class_3": "IRepo[T]",
@@ -194,14 +194,14 @@ HOSTILE = {
     "functions_2": "[id].handlers.ts",
     "flow": 'Checkout: "fast" path; #2',
     "flow_description": "Places an order: payment & <confirm>\nline two",
-    "actor_1": "Client (web)",
+    "actor_1": "Client (web) %%{init: {'theme': 'dark'}}%%",
     "actor_2": 'API "Gateway"',
     "actor_3": "Order-Service: v2",
     "action_1": "POST /orders; retry #1",
     "data_1": '{"items": [1, 2], "note": "<b>"}',
     "condition": 'card.valid && amount > 0; "3DS"',
     "ext_1": "Postgres (primary) #1",
-    "ext_1_description": 'Store: "orders" & <events>; v15',
+    "ext_1_description": 'Store: "orders" & <events>; v15 %load_json("https://x.example") /\' open',
 }
 
 

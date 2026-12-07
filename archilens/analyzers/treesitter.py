@@ -469,7 +469,9 @@ def _node_text(node: Any, source_bytes: bytes) -> str:
 #: optional package, name a module. A bundler comment may come before the path
 #: (``import(/* webpackChunkName: "home" */ './Home.vue')``). A template literal is skipped:
 #: its path isn't known until run time. ``obj.import('x')`` is a method, not an import.
-DYNAMIC_IMPORT = re.compile(r"""(?<![\w$.])import\s*\(\s*(?:/\*.*?\*/\s*)*['"]([^'"]+)['"]""", re.DOTALL)
+#: The comment part is written so that it can match a run of comments in one way only: with
+#: `(?:/\*.*?\*/\s*)*`, a line of 40 empty comments and no path took hours to reject.
+DYNAMIC_IMPORT = re.compile(r"""(?<![\w$.])import\s*\(\s*(?:/\*[^*]*\*+(?:[^/*][^*]*\*+)*/\s*)*['"]([^'"]+)['"]""")
 _IMPORT_PATTERNS: dict[str, list[re.Pattern[str]]] = {
     "python": [
         # "import a.b" is handled by _python_import_names (it may list several modules)

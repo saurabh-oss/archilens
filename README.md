@@ -515,7 +515,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the diff needs the base commit
-      - uses: saurabh-oss/archilens@v0.18.2
+      - uses: saurabh-oss/archilens@v0.18.3
         with:
           fail-on-violations: "true"   # fail the job on rules with action: "fail"
           # Optional AI review in the PR comment, billed to your own key:
@@ -526,7 +526,7 @@ jobs:
 | Input | Default | Meaning |
 |---|---|---|
 | `repo-path` | `.` | Repository to analyse |
-| `install` | `archilens` | What to `pip install`: pin a release such as `archilens==0.18.2` (recommended) |
+| `install` | `archilens` | What to `pip install`: pin a release such as `archilens==0.18.3` (recommended) |
 | `enable-ai` | `false` | `"true"` opens the PR comment with an AI review. One request per push, plus one per entry-point file the PR adds (at most two). Needs `anthropic-api-key`; rule checks and `fail-on-violations` never use AI |
 | `ai-diagrams` | `false` | With `enable-ai`, `"true"` also adds AI module summaries, process flows and patterns to the uploaded diagrams: about one request per module on every run |
 | `anthropic-api-key` | — | Passed as `ANTHROPIC_API_KEY`. Store it as a secret in your own repository: usage is billed to your key, and GitHub doesn't pass secrets to PRs from forks |
@@ -560,31 +560,27 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read   # each job below asks for what it needs, and no more
 
 jobs:
-  architecture:
+  diagrams:        # on the default branch: regenerate the diagrams and commit them
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-
       - run: pip install "archilens[ai]"
 
       - name: Generate Diagrams
-        if: github.event_name == 'push'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: python -m archilens analyze --repo . --output .archilens/diagrams
 
       - name: Commit Diagrams
-        if: github.event_name == 'push'
         run: |
           git config user.name "ArchiLens Bot"
           git config user.email "archilens[bot]@users.noreply.github.com"
@@ -592,12 +588,28 @@ jobs:
           git diff --cached --quiet || git commit -m "docs: update architecture diagrams [skip ci]"
           git push
 
+  drift:           # on pull requests: check the rules; read-only, and no API key
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install archilens
+
       - name: PR Drift Detection
-        if: github.event_name == 'pull_request'
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: python -m archilens diff --base origin/${{ github.base_ref }} --head HEAD
+          BASE_REF: ${{ github.base_ref }}   # through the environment, never pasted into the script
+        run: python -m archilens diff --base "origin/$BASE_REF" --head HEAD
 ```
+
+**The rules file comes from the pull request.** On a pull request ArchiLens reads `.archilens.yml`
+from the pull request itself, so a PR can remove or relax the rules that judge it. When the file
+differs between base and head, the report opens with a notice saying so. If your rules are a gate,
+add `.archilens.yml` to `CODEOWNERS`; [SECURITY.md](SECURITY.md) has the details.
 
 ---
 

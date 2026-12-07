@@ -343,7 +343,7 @@ class TestServe:
         mock_app.run.return_value = None
         with patch("archilens.viewer.app.create_app", return_value=mock_app) as m:
             runner.invoke(main, ["serve", "--repo", str(tmp_path), "--ai"])
-        m.assert_called_once_with(tmp_path.resolve(), use_ai=True)
+        m.assert_called_once_with(tmp_path.resolve(), use_ai=True, host="127.0.0.1")
 
 
 # ---------------------------------------------------------------------------

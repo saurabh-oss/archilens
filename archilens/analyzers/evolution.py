@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from archilens.analyzers.dependencies import analyze_dependencies
 from archilens.analyzers.discovery import discover_files
 from archilens.models import EdgeType, NodeType
+from archilens.utils import contained_path, md_inline
 
 if TYPE_CHECKING:
     from archilens.config import ArchiLensConfig
@@ -137,7 +138,7 @@ def analyze_evolution(
 
     logger.info("Analysing evolution across %d refs: %s", len(refs), refs)
 
-    timeline = EvolutionTimeline(project_name=config.project_name)
+    timeline = EvolutionTimeline(project_name=md_inline(config.project_name))
     prev_modules: set[str] = set()
     prev_deps: set[tuple[str, str]] | None = None
 
@@ -331,7 +332,9 @@ def _analyse_ref(repo: Any, repo_path: Path, ref: str, config: ArchiLensConfig) 
                 size = getattr(blob, "size", 0)
                 if isinstance(size, int) and size > _MAX_BLOB_BYTES:
                     continue  # generated or vendored files; not architecture
-                dest = root / blob.path
+                dest = contained_path(root, blob.path)
+                if dest is None:  # an entry named "..", or an absolute path: never write it
+                    continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(blob.data_stream.read())
         except Exception as exc:
@@ -358,7 +361,7 @@ def _analyse_ref(repo: Any, repo_path: Path, ref: str, config: ArchiLensConfig) 
         modules=module_loc,
         patterns=_detect_patterns_lightweight(set(module_loc)),
         commit_sha=commit.hexsha[:8],
-        commit_message=commit.message.split("\n")[0].strip(),
+        commit_message=md_inline(commit.message.split("\n")[0].strip()),  # it is written into the report
         file_count=sum(1 for f in files if not f.is_test),
         dependencies=dependencies,
     )

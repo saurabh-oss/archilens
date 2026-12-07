@@ -9,6 +9,71 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.18.3] — 2026-12-07
+
+A security release, from a review of the whole project. Upgrade if you run ArchiLens on
+repositories you did not write, on Windows, or in CI on pull requests from other people.
+
+### Security
+- **Windows: a `git.exe` in the analysed repository could be run.** Windows looks for a program in
+  the current directory before `PATH`, and ArchiLens is usually started inside the repository it
+  analyses. ArchiLens now turns that lookup off for itself and the programs it starts.
+- **`diff` and `history` could write files outside their temporary directory** from a Git tree
+  with an entry named `..`, with GitPython older than 3.2.0. Every extracted path is now checked,
+  and the minimum GitPython is 3.2.0.
+- **A symbolic link in a repository was followed outside it,** so the linked file was analysed and,
+  with AI on, could be sent to the model as an entry point. Links that leave the repository are
+  skipped.
+- **PlantUML output could carry directives.** A file name with a newline could put `!include` at
+  the start of a line, and names or config text passed through `%getenv(...)`, `<img:URL>` and
+  `[[links]]`, which PlantUML acts on when someone renders the file. All such text is now escaped,
+  and files whose names contain control characters are skipped.
+- **Mermaid and Markdown output could be reshaped by a name.** A multi-line `project.name` could put
+  its own diagram first in a generated file (the viewer showed it), and `%%{init}%%` in a name
+  restyled a diagram. Names from the config are single-line, headings are escaped, and `%` is
+  written as a character code.
+- **The pull-request comment could be forged or abused.** A file name could add lines that looked
+  like rule violations and changed the action's count; model text could carry links, bare URLs and
+  issue references; and the action updated the first comment containing its heading, whoever
+  wrote it. Repository text is now escaped like model text, links and references are neutralised,
+  and the action only updates a comment its own token wrote.
+- **The viewer could be read by a web page in your browser** (DNS rebinding), and any site could
+  trigger a re-analysis with a GET. On loopback it now answers only to loopback host names,
+  refresh is a POST with a header, and its two scripts are pinned to exact versions with integrity
+  hashes.
+- **A crafted file could stall the analysis.** The dynamic-import pattern added in 0.18.1 took
+  exponential time on a run of comments; three other patterns were quadratic. All are linear now.
+- **`diagrams.output_dir` in a repository's config could point outside the repository.** It must
+  now stay inside; `--output` on the command line may still point anywhere.
+- Action inputs reach the shell through the environment, never pasted into a script.
+- The model SDK's debug log, which prints whole prompts, no longer reaches CI logs through the
+  action's `--verbose`.
+- Minimum versions raised to ones with the relevant fixes: GitPython 3.2.0, Flask 3.1.3, Werkzeug
+  3.1.6, mcp 1.30.0.
+
+### Added
+- **A notice when a pull request changes `.archilens.yml`.** The rules file is read from the pull
+  request, so a PR can remove the rule it breaks. The report now opens by saying the file differs.
+  [SECURITY.md](SECURITY.md) explains this and recommends `CODEOWNERS` for the file.
+- [SECURITY.md](SECURITY.md) has a section on analysing a repository you don't trust.
+
+### Fixed
+- **`contests.py` was treated as a test file,** and so left out of the analysis and the rules, as
+  was any file whose name ended in `tests` or `specs` (`latest_specs.py`) or began with `tests`
+  (`testsuite.py`). Only whole-word test names count now: `test_x`, `x_test`, `x_tests`, `tests`,
+  `x.test`, `x.spec`, `x_spec`, `spec_x`, `conftest`.
+- **`<root>` vanished from the PR comment.** GitHub read the root module's name as an unknown HTML
+  tag, so "New dependency: lib -> \<root>" lost its target.
+- A project name containing `[/bold]` crashed the `analyze` summary.
+
+### Changed
+- The release workflow only publishes a tag that names the package version and points at a commit
+  on `master`, and only the publishing job holds the PyPI permission.
+- The README's hand-written workflow example uses least-privilege permissions and passes no API
+  key to the pull-request job.
+
+---
+
 ## [0.18.2] — 2026-11-20
 
 ### Added
@@ -673,7 +738,8 @@ pointing at generated files not in the repository).
 - GitHub Action composite workflow
 - `.archilens.yml` configuration schema
 
-[Unreleased]: https://github.com/saurabh-oss/archilens/compare/v0.18.2...HEAD
+[Unreleased]: https://github.com/saurabh-oss/archilens/compare/v0.18.3...HEAD
+[0.18.3]: https://github.com/saurabh-oss/archilens/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/saurabh-oss/archilens/compare/v0.18.1...v0.18.2
 [0.18.1]: https://github.com/saurabh-oss/archilens/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/saurabh-oss/archilens/compare/v0.17.0...v0.18.0

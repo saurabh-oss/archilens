@@ -347,9 +347,10 @@ def _build_directory_tree(repo_path: Path, max_depth: int = 3) -> str:
 
         entries = sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name))
 
-        # Filter out hidden and common noise directories
+        # Filter out hidden and common noise directories, and links: a link may lead out of
+        # the repository, and this listing goes into a prompt.
         skip = {".git", "node_modules", "__pycache__", "venv", ".venv", "dist", "build"}
-        entries = [e for e in entries if e.name not in skip and not e.name.startswith(".")]
+        entries = [e for e in entries if e.name not in skip and not e.name.startswith(".") and not e.is_symlink()]
 
         for i, entry in enumerate(entries[:30]):  # Cap at 30 entries per level
             is_last = i == len(entries) - 1

@@ -524,7 +524,8 @@ def infer_process_flows(
 
     for ep in entry_point_files:
         file_path = repo_path / ep["path"]
-        if not file_path.exists():
+        # The file's source goes to the model, so it must be a file of this repository.
+        if not file_path.is_file() or not file_path.resolve().is_relative_to(repo_path.resolve()):
             continue
 
         try:
@@ -750,6 +751,9 @@ _DECLARATION = {
 }
 _DECLARATION["typescript"] = _DECLARATION["javascript"]
 _OUTLINE_LINE_CHARS = 160
+#: A longer line is minified or generated code, not a declaration to outline. The patterns
+#: below also take quadratic time on one very long line.
+_MAX_DECLARATION_LINE = 2000
 # Trailing body opener: "{", an empty "{}", or a Python ":".
 _BODY_OPENER = re.compile(r"\s*(?:\{\s*\}?|:)$")
 # Python header end: "def f(...) -> T:" / "class A(B):" (the first ")" that is followed by
@@ -789,7 +793,7 @@ def module_outline(files: list[tuple[str, str, str]], max_chars: int = 6000) -> 
         lines = [
             _BODY_OPENER.sub("", _signature_only(line.rstrip(), language))[:_OUTLINE_LINE_CHARS]
             for line in text.splitlines()
-            if pattern.match(line)
+            if len(line) <= _MAX_DECLARATION_LINE and pattern.match(line)
         ]
         if not lines:
             continue

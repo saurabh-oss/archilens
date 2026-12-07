@@ -177,6 +177,20 @@ class ArchiLensConfig:
     capabilities: list[Capability] = field(default_factory=list)
     external_systems: list[ExternalSystem] = field(default_factory=list)
 
+    def output_dir_in(self, repo_path: Path) -> Path | None:
+        """
+        ``diagrams.output_dir`` under *repo_path*, or None when it points outside.
+
+        The config belongs to the code being analysed, so a path such as ``../../.config``
+        would have ArchiLens write files wherever the user can. ``--output`` on the command
+        line is the user's own choice and is not checked.
+        """
+        target = repo_path / self.diagrams.output_dir
+        try:
+            return target if target.resolve().is_relative_to(repo_path.resolve()) else None
+        except (OSError, RuntimeError, ValueError):
+            return None
+
     evolution_enabled: bool = True
     # Refs for `archilens history`; globs like "tags/v*" expand to tags. Empty = semver tags + HEAD.
     baseline_refs: list[str] = field(default_factory=list)
@@ -237,7 +251,7 @@ def _parse_rule(raw: Any) -> CIRule:
     if not isinstance(raw, dict) or not isinstance(raw.get("name"), str):
         raise ValueError(f"each ci.rules entry needs a name, got {raw!r}")
     rule = CIRule(
-        name=raw["name"],
+        name=_one_line(raw["name"]),
         action=_parse_choice(f"ci.rules[{raw['name']}].action", raw.get("action", "warn"), _RULE_ACTIONS),
         from_pattern=raw.get("from"),
         to_pattern=raw.get("to"),
@@ -282,6 +296,11 @@ def _unless_null(value: Any, default: Any) -> Any:
     return default if value is None else value
 
 
+def _one_line(value: Any) -> str:
+    """A name from the config on one line: YAML allows multi-line strings, and names become headings and labels."""
+    return " ".join(str(value).split())
+
+
 def _patterns(value: Any, default: list[str]) -> list[str]:
     """A list of patterns from YAML: *default* when missing or null, and one pattern may be a bare string."""
     if value is None:
@@ -300,7 +319,7 @@ def _parse_config(raw: dict[str, Any]) -> ArchiLensConfig:
     evolution_raw = raw.get("evolution") or {}
 
     config = ArchiLensConfig(
-        project_name=project.get("name", "Unnamed Project"),
+        project_name=_one_line(project.get("name", "Unnamed Project")),
         project_description=project.get("description", ""),
         project_type=project.get("type", "monolith"),
         analysis=AnalysisConfig(
@@ -335,7 +354,7 @@ def _parse_config(raw: dict[str, Any]) -> ArchiLensConfig:
         ),
         capabilities=[
             Capability(
-                name=c["name"],
+                name=_one_line(c["name"]),
                 description=c.get("description", ""),
                 modules=c.get("modules", []),
             )
@@ -343,7 +362,7 @@ def _parse_config(raw: dict[str, Any]) -> ArchiLensConfig:
         ],
         external_systems=[
             ExternalSystem(
-                name=s["name"],
+                name=_one_line(s["name"]),
                 type=s.get("type", "external_api"),
                 description=s.get("description", ""),
             )

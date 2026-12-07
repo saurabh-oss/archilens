@@ -172,7 +172,7 @@ class PlantUMLGenerator(DiagramGenerator):
             lines.append("  | Module | LOC | Deps |")
             for node in sorted(module_nodes, key=lambda n: n.lines_of_code, reverse=True)[:10]:
                 dep_count = sum(1 for e in edges if e.source == node.id)
-                lines.append(f"  | {node.name} | {node.lines_of_code:,} | {dep_count} |")
+                lines.append(f"  | {_text(node.name)} | {node.lines_of_code:,} | {dep_count} |")
             lines.append("endlegend")
 
         lines.append("")
@@ -219,7 +219,7 @@ class PlantUMLGenerator(DiagramGenerator):
                 else:
                     lines.append(f'class "{_text(child.name)}" as {cid}{stereotype}')
                 if child.file_path:
-                    lines.append(f"note bottom of {cid}: {child.file_path}")
+                    lines.append(f"note bottom of {cid}: {_text(child.file_path)}")
 
         lines.append("")
 
@@ -308,6 +308,20 @@ def _safe_id(raw: str) -> str:
     return f"n_{key}" if key[0].isdigit() else key
 
 
+#: Characters PlantUML would act on inside a label, written as its own <U+XXXX> escapes:
+#: % calls a function (%getenv, %load_json), $ expands a variable, < opens a tag (<img:URL>
+#: fetches it), [ opens a [[link]], | splits a table cell, ~ escapes the next character.
+_PLANTUML_ACTIVE = re.compile(r"[%$<\[|~]")
+
+
 def _text(text: str) -> str:
-    """Single-line text for a quoted label, title or note (a newline would end the statement)."""
-    return " ".join(text.split()).replace('"', "'")
+    """
+    Text from the repository, the config or a model, made inert for a label, title or note.
+
+    One line (a newline would end the statement, and the next line could then be a
+    directive such as ``!include``), no double quote, no comment opener, and none of the
+    characters PlantUML's preprocessor or Creole markup would act on. Whoever renders the
+    file reads it with their own files and network in reach.
+    """
+    flat = " ".join(text.split()).replace('"', "'").replace("/'", "/ '")
+    return _PLANTUML_ACTIVE.sub(lambda m: f"<U+{ord(m.group()):04X}>", flat)
