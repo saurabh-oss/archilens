@@ -15,6 +15,7 @@ from pathlib import Path
 
 from archilens.config import ArchiLensConfig
 from archilens.models import ArchEdge, ArchNode, ArchSnapshot, NodeType, ProcessFlow
+from archilens.utils import md_inline
 
 
 class DiagramGenerator(ABC):
@@ -117,7 +118,7 @@ class DiagramGenerator(ABC):
         """Generate an INDEX.md linking all diagrams (format-agnostic)."""
         descriptions = descriptions or {}
         lines = [
-            f"# ArchiLens — {snapshot.project_name}",
+            f"# ArchiLens — {md_inline(snapshot.project_name)}",
             "",
             f"*Generated from `{snapshot.git_ref or 'HEAD'}`*",
             f"*Format: {self.__class__.__name__.replace('Generator', '')}*",
@@ -140,11 +141,11 @@ class DiagramGenerator(ABC):
             lines.append("## Business Capabilities")
             lines.append("")
             for cap_name, mod_ids in snapshot.capability_map.items():
-                lines.append(f"### {cap_name}")
+                lines.append(f"### {md_inline(cap_name)}")
                 for mod_id in mod_ids:
                     node = next((n for n in snapshot.nodes if n.id == mod_id), None)
                     if node:
-                        lines.append(f"- {node.name}")
+                        lines.append(f"- {md_inline(node.name)}")
                 lines.append("")
 
         return "\n".join(lines)

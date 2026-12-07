@@ -328,6 +328,9 @@ class ArchDiff(BaseModel):
     existing_violations: list[RuleViolation] = Field(default_factory=list)
     summary: str = ""
     review: DiffReview | None = None
+    #: ``.archilens.yml`` differs between the two refs. On a pull request the rules file is
+    #: read from the pull request, so a change to it changes what the report checks.
+    config_changed: bool = False
 
     @property
     def has_breaking_changes(self) -> bool:

@@ -14,7 +14,8 @@ import re
 #: Languages whose files hold their code in <script> blocks.
 SCRIPT_HOSTS = frozenset({"vue", "svelte"})
 
-_SCRIPT = re.compile(r"<script\b([^>]*)>(.*?)</script\s*>", re.DOTALL | re.IGNORECASE)
+_SCRIPT_OPEN = re.compile(r"<script\b([^>]*)>", re.IGNORECASE)
+_SCRIPT_CLOSE = re.compile(r"</script\s*>", re.IGNORECASE)
 _TYPESCRIPT = re.compile(r"""\blang\s*=\s*["']?(?:ts|tsx|typescript)\b""", re.IGNORECASE)
 
 
@@ -33,10 +34,16 @@ def script_source(content: str, language: str) -> tuple[str, str]:
     parts: list[str] = []
     position = 0
     typescript = False
-    for match in _SCRIPT.finditer(content):
-        typescript = typescript or bool(_TYPESCRIPT.search(match.group(1)))
-        parts.append("\n" * content.count("\n", position, match.start(2)))  # keep the line numbers
-        parts.append(match.group(2))
-        position = match.end(2)
+    # Open tag, then the next close tag: one pass. A single pattern for the whole block took
+    # quadratic time on a file of unclosed <script> tags.
+    while True:
+        opened = _SCRIPT_OPEN.search(content, position)
+        closed = _SCRIPT_CLOSE.search(content, opened.end()) if opened else None
+        if opened is None or closed is None:
+            break
+        typescript = typescript or bool(_TYPESCRIPT.search(opened.group(1)))
+        parts.append("\n" * content.count("\n", position, opened.end()))  # keep the line numbers
+        parts.append(content[opened.end() : closed.start()])
+        position = closed.start()
     parts.append("\n" * content.count("\n", position))
     return "".join(parts), "typescript" if typescript else "javascript"
