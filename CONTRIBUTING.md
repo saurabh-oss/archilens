@@ -109,8 +109,29 @@ Add Tree-sitter support for a new language (Ruby, Rust, C#, etc.):
 4. Teach `archilens/analyzers/resolution.py` to map that language's import strings to repository files
    (`ImportResolver.resolve`), and, if it has a conventional source root, add it to
    `archilens/analyzers/layout.py`.
-5. Add extraction tests in `TestTreeSitter` and a golden fixture in `tests/test_resolution.py`
-   asserting the module edges a reader would draw by hand.
+5. Functions: a file's top-level functions are one component on the L2 diagram. Check that
+   `_is_top_level()` in `treesitter.py` leaves out the language's methods and nested functions (add
+   its node types to `_ENCLOSING_SCOPES` if not), and teach `_is_public()` in
+   `archilens/analyzers/dependencies.py` how the language marks a private function.
+6. Add the language to `IMPORT_PATTERNS` in `dependencies.py` (the regex fallback; its keys are also
+   what stops ArchiLens saying the language is "not analysed"), and to `_ECOSYSTEM` in
+   `archilens/analyzers/external.py` so its third-party imports can reveal external systems.
+7. Add extraction tests and a golden fixture in `tests/test_resolution.py` asserting the module edges
+   a reader would draw by hand. Then run ArchiLens on a real project in that language: every bug the
+   example configs found came from doing that.
+
+### The external-system catalog
+`CATALOG` in `archilens/analyzers/external.py` maps import roots to systems (`"psycopg2"` to
+PostgreSQL). To add a package, add its root under the right ecosystem and a row to the parametrised
+test in `tests/test_external_systems.py`. Only add packages that mean the code talks to a system; a
+parser or a general HTTP library is not evidence.
+
+### Example configs
+[`docs/configs/`](docs/configs/) holds configs written against real projects. A new one names the
+project and commit in its header, puts every module in a capability, and gives a reason beside each
+rule. Before opening the pull request, compare the module list with what `archilens init` reports and
+run `archilens check`. Use `analysis.exclude_also` to leave folders out: `analysis.exclude` replaces
+the default list.
 
 ### Architectural pattern detection
 Patterns are detected by the LLM in `archilens/ai/__init__.py` (`detect_patterns`), constrained to the
@@ -120,6 +141,9 @@ pattern to the enum, then extend the heuristic if it has a recognisable naming c
 
 ### Diagram generators
 All generators share the `DiagramGenerator` base class in `archilens/generators/base.py`.
+After any change to a generator, run `python scripts/render_check.py` (needs Docker): it renders every
+level in Mermaid, D2 and PlantUML with the official tools, including names full of quotes, brackets
+and `#`. Unit tests alone have missed syntax the renderers reject.
 To add a new format, subclass `DiagramGenerator`, implement the four abstract methods (`system_context`, `module_architecture`, `component_detail`, `process_flow`), and register it in `get_generator()`.
 
 ### Interactive viewer improvements

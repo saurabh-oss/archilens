@@ -38,6 +38,7 @@ from archilens.models import (
     NodeType,
     ProcessFlow,
 )
+from archilens.utils import md_inline
 
 
 class MermaidGenerator(DiagramGenerator):
@@ -78,7 +79,7 @@ def generate_system_context(
 ) -> str:
     """Generate L0 System Context diagram."""
     lines = [
-        f"# L0: System Context — {snapshot.project_name}",
+        f"# L0: System Context — {md_inline(snapshot.project_name)}",
         "",
         "```mermaid",
         "flowchart TB",
@@ -168,7 +169,7 @@ def generate_module_architecture(snapshot: ArchSnapshot, max_edges: int = L1_MAX
     edges = snapshot.get_edges_for_nodes(node_ids)
 
     lines = [
-        f"# L1: Module Architecture — {snapshot.project_name}",
+        f"# L1: Module Architecture — {md_inline(snapshot.project_name)}",
         "",
         "```mermaid",
         "flowchart LR",
@@ -241,7 +242,7 @@ def generate_module_architecture(snapshot: ArchSnapshot, max_edges: int = L1_MAX
     for node in sorted(module_nodes, key=lambda n: n.lines_of_code, reverse=True):
         dep_count = sum(1 for e in edges if e.source == node.id)
         desc = _cell(node.ai_summary or "")
-        lines.append(f"| {node.name} | {node.lines_of_code:,} | {dep_count} | {desc} |")
+        lines.append(f"| {_cell(node.name)} | {node.lines_of_code:,} | {dep_count} | {desc} |")
     lines.append("")
 
     if edges:
@@ -282,7 +283,7 @@ def generate_component_detail(
         return None
 
     lines = [
-        f"# L2: Component Detail — {module_node.name}",
+        f"# L2: Component Detail — {md_inline(module_node.name)}",
         "",
         "```mermaid",
         "classDiagram",
@@ -351,10 +352,10 @@ def generate_component_detail(
 def generate_process_flow(flow: ProcessFlow) -> str:
     """Generate L3 Process Flow as a Mermaid sequence diagram."""
     lines = [
-        f"# L3: {flow.name}",
+        f"# L3: {md_inline(flow.name)}",
         "",
-        f"> **Trigger:** {flow.trigger}" if flow.trigger else "",
-        f"> {flow.description}" if flow.description else "",
+        f"> **Trigger:** {md_inline(flow.trigger)}" if flow.trigger else "",
+        f"> {md_inline(flow.description)}" if flow.description else "",
         "",
         *sequence_diagram(flow),
     ]
@@ -411,6 +412,7 @@ def escape_label(text: str) -> str:
     """Escape free text (names, AI summaries) for use inside a quoted Mermaid label."""
     return (
         " ".join(text.split())  # newlines would end the statement
+        .replace("%", "#37;")  # "%%{init: ...}%%" in a name would restyle the whole diagram
         .replace('"', "#quot;")
         .replace("<", "#lt;")
         .replace(">", "#gt;")
@@ -424,14 +426,14 @@ def _member_text(text: str) -> str:
     needs them as character codes.
     """
     text = " ".join(text.split()).replace("#", "#35;")
-    for char in '(){}~"<>':
+    for char in '(){}~"<>%':
         text = text.replace(char, f"#{ord(char)};")
     return text
 
 
 def _cell(text: str) -> str:
     """Escape free text for a markdown table cell."""
-    return " ".join(text.split()).replace("|", "\\|")
+    return md_inline(text)
 
 
 def sanitize_id(raw: str) -> str:
@@ -445,5 +447,5 @@ def _sequence_text(text: str) -> str:
     entity code there, so they are written as entity codes too (single pass, so
     the ``;`` inside an inserted code is never re-escaped).
     """
-    codes = {"#": "#35;", ";": "#59;", '"': "#quot;", "<": "#lt;", ">": "#gt;"}
-    return re.sub(r'[#;"<>]', lambda m: codes[m.group(0)], " ".join(text.split()))
+    codes = {"#": "#35;", ";": "#59;", '"': "#quot;", "<": "#lt;", ">": "#gt;", "%": "#37;"}
+    return re.sub(r'[#;"<>%]', lambda m: codes[m.group(0)], " ".join(text.split()))

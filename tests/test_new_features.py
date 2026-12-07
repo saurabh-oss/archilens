@@ -732,7 +732,7 @@ class TestViewer:
         # Pre-warm the cache
         viewer_app.get("/api/nav")
         # Refresh
-        resp = viewer_app.get("/api/refresh")
+        resp = viewer_app.post("/api/refresh", headers={"X-ArchiLens": "refresh"})  # a POST: it changes state
         assert resp.status_code == 200
         data = resp.get_json()
         assert data["status"] == "cache cleared"

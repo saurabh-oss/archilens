@@ -47,7 +47,7 @@ _KOTLIN_PACKAGE = re.compile(r"^\s*package\s+([\w.]+)\s*;?", re.MULTILINE)
 # Top-level Kotlin declarations that an import can name. A Kotlin file may hold
 # several of them (and its name need not match any), unlike a Java file.
 _KOTLIN_DECLARATION = re.compile(r"\b(?:class|interface|object)\s+([A-Za-z_]\w*)")
-_GO_MODULE = re.compile(r"^\s*module\s+(\S+)", re.MULTILINE)
+_GO_MODULE = re.compile(r"^[ \t]*module[ \t]+(\S+)", re.MULTILINE)  # not \s*: quadratic on blank lines
 
 
 @dataclass

@@ -15,6 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from archilens.utils import contained_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -81,7 +83,8 @@ def changed_files(repo_path: Path, base: str, head: str) -> list[tuple[str, str]
         import git
 
         repo = git.Repo(repo_path, search_parent_directories=True)
-        output = repo.git.diff("--name-status", "-M", "--no-color", base, head)
+        # --end-of-options: a ref that starts with "-" must never be read as an option
+        output = repo.git.diff("--name-status", "-M", "--no-color", "--end-of-options", base, head)
     except Exception as exc:
         logger.debug("Could not list changed files between %s and %s: %s", base, head, exc)
         return []
@@ -116,15 +119,18 @@ def get_tags(repo_path: Path) -> list[str]:
 def _extract_tree(tree: Any, dest: Path) -> None:
     """Recursively write all blobs in *tree* under *dest*."""
     for item in tree:
-        item_path = dest / item.path
         if item.type == "blob":
+            item_path = contained_path(dest, item.path)
+            if item_path is None:  # an entry named "..", or an absolute path: never write it
+                logger.warning("Skipping %r: its path leaves the checkout directory", item.path)
+                continue
             item_path.parent.mkdir(parents=True, exist_ok=True)
             try:
                 item_path.write_bytes(item.data_stream.read())
             except Exception as exc:
                 logger.debug("Skipping blob %s: %s", item.path, exc)
         elif item.type == "tree":
-            _extract_tree(item, dest)
+            _extract_tree(item, dest)  # its blobs carry their full paths, checked above
 
 
 def _safe_ref(ref: str) -> str:

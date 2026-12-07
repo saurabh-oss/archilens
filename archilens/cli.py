@@ -20,9 +20,11 @@ from typing import TYPE_CHECKING
 import click
 from rich.console import Console
 from rich.logging import RichHandler
+from rich.markup import escape
 from rich.table import Table
 
 if TYPE_CHECKING:
+    from archilens.config import ArchiLensConfig
     from archilens.models import ArchSnapshot
 
 console = Console(highlight=False)
@@ -43,6 +45,31 @@ def _setup_logging(verbose: bool) -> None:
         format="%(message)s",
         handlers=[RichHandler(console=err_console, rich_tracebacks=True)],
     )
+    # At DEBUG the model SDKs log each request whole: prompts, with source code in them,
+    # would be written to the CI log by the action's `--verbose`.
+    for sdk in ("anthropic", "httpx", "httpcore", "openai", "LiteLLM"):
+        logging.getLogger(sdk).setLevel(logging.WARNING)
+
+
+def _config_bytes(directory: Path) -> bytes | None:
+    """The ArchiLens config file in *directory*, or None if it has none."""
+    for name in (".archilens.yml", ".archilens.yaml"):
+        try:
+            return (directory / name).read_bytes()
+        except OSError:
+            continue
+    return None
+
+
+def _configured_output_dir(repo_path: Path, config: ArchiLensConfig) -> Path:
+    """``diagrams.output_dir`` from the repository's config, which must stay inside the repository."""
+    target = config.output_dir_in(repo_path)
+    if target is None:
+        raise click.ClickException(
+            f"diagrams.output_dir in .archilens.yml ({config.diagrams.output_dir}) is outside the repository. "
+            "Pass --output to write there."
+        )
+    return target
 
 
 @click.group()
@@ -122,7 +149,7 @@ def analyze(
     _print_summary(snapshot)
 
     # Generate diagrams
-    out_dir = output or str(repo_path / config.diagrams.output_dir)
+    out_dir = output or str(_configured_output_dir(repo_path, config))
     diagrams = generate_diagrams(snapshot, config, out_dir)
 
     console.print()
@@ -172,17 +199,21 @@ def diff(repo: str, base: str, head: str, output: str | None, use_ai: bool, verb
     # Resolve SHAs so the user sees exactly what is being compared
     base_sha = resolve_ref(repo_path, base) or base
     head_sha = resolve_ref(repo_path, head) or head
-    err_console.print(f"Comparing [bold]{base}[/] ({base_sha[:8]}) -> [bold]{head}[/] ({head_sha[:8]})")
+    err_console.print(f"Comparing [bold]{escape(base)}[/] ({base_sha[:8]}) -> [bold]{escape(head)}[/] ({head_sha[:8]})")
 
     try:
         with err_console.status(f"[bold blue]Extracting {base}..."), checkout_ref(repo_path, base) as base_dir:
             base_snapshot = analyze_repository(base_dir, config, use_ai=False, git_ref=base)
+            base_config = _config_bytes(base_dir)
 
         with checkout_ref(repo_path, head) as head_dir:
             with err_console.status(f"[bold blue]Extracting {head}..."):
                 head_snapshot = analyze_repository(head_dir, config, use_ai=False, git_ref=head)
 
             arch_diff = compute_diff(base_snapshot, head_snapshot)
+            # A pull request can edit the rules that judge it. That can't be prevented from
+            # here, but the report can say so where a reviewer will see it.
+            arch_diff.config_changed = base_config != _config_bytes(head_dir)
             # Violations already on the base ref are reported as "existing" and, with the
             # default ci.fail_on: new, don't fail the build.
             check_rules(arch_diff, head_snapshot, config.ci.rules, base=base_snapshot)
@@ -199,8 +230,8 @@ def diff(repo: str, base: str, head: str, output: str | None, use_ai: bool, verb
                 if skipped:
                     err_console.print(f"[yellow]WARN: No AI review: {skipped}.[/] The report is the static diff.")
 
-    except RuntimeError as exc:
-        err_console.print(f"[red]Error:[/] {exc}")
+    except (RuntimeError, ValueError) as exc:  # ValueError: GitPython refusing a malformed tree
+        err_console.print(f"[red]Error:[/] {escape(str(exc))}")
         sys.exit(1)
 
     md_output = format_diff_as_markdown(arch_diff)
@@ -412,7 +443,7 @@ def history(repo: str, refs: str | None, use_tags: bool, max_refs: int, output: 
     # Print summary table
     from rich.table import Table
 
-    table = Table(title=f"Architecture Evolution: {timeline.project_name}")
+    table = Table(title=f"Architecture Evolution: {escape(timeline.project_name)}")
     table.add_column("Ref", style="cyan")
     table.add_column("Date")
     table.add_column("Commit")
@@ -439,12 +470,12 @@ def history(repo: str, refs: str | None, use_tags: bool, max_refs: int, output: 
         console.print()
         console.print("[bold]New modules:[/]")
         for mod, ref in timeline.additions:
-            console.print(f"  [green]+[/] {mod} (at {ref})")
+            console.print(f"  [green]+[/] {escape(mod)} (at {escape(ref)})")
     if timeline.removals:
         console.print()
         console.print("[bold]Removed modules:[/]")
         for mod, ref in timeline.removals:
-            console.print(f"  [red]-[/] {mod} (at {ref})")
+            console.print(f"  [red]-[/] {escape(mod)} (at {escape(ref)})")
     if timeline.dependency_additions or timeline.dependency_removals:
         console.print()
         console.print(
@@ -453,7 +484,7 @@ def history(repo: str, refs: str | None, use_tags: bool, max_refs: int, output: 
         )
 
     # Write output files
-    out_dir = Path(output) if output else repo_path / config.diagrams.output_dir / "evolution"
+    out_dir = Path(output) if output else _configured_output_dir(repo_path, config) / "evolution"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     timeline_md = out_dir / "TIMELINE.md"
@@ -585,7 +616,7 @@ def serve(repo: str, host: str, port: int, use_ai: bool, debug: bool) -> None:
     )
     console.print()
 
-    app = create_app(repo_path, use_ai=use_ai)
+    app = create_app(repo_path, use_ai=use_ai, host=host)
     app.run(host=host, port=port, debug=debug)
 
 
@@ -597,7 +628,8 @@ def serve(repo: str, host: str, port: int, use_ai: bool, debug: bool) -> None:
 def _print_summary(snapshot: ArchSnapshot) -> None:
     """Print a rich summary of the analysis results."""
     console.print()
-    console.print(f"[bold blue]ArchiLens Analysis[/]: {snapshot.project_name}")
+    # escape(): names come from the repository, and "[/bold]" in one would be read as markup
+    console.print(f"[bold blue]ArchiLens Analysis[/]: {escape(snapshot.project_name)}")
     console.print(f"[dim]Ref: {snapshot.git_ref} | {snapshot.timestamp}[/]")
     console.print()
 
@@ -614,12 +646,12 @@ def _print_summary(snapshot: ArchSnapshot) -> None:
         for node in sorted(module_nodes, key=lambda n: n.lines_of_code, reverse=True):
             deps = sum(1 for e in snapshot.edges if e.source == node.id)
             table.add_row(
-                node.name,
+                escape(node.name),
                 f"{node.lines_of_code:,}",
                 str(deps),
-                node.capability
-                or (f"[dim]{node.suggested_capability} (suggested)[/]" if node.suggested_capability else "-"),
-                (node.ai_summary or "")[:50],
+                escape(node.capability or "")
+                or (f"[dim]{escape(node.suggested_capability)} (suggested)[/]" if node.suggested_capability else "-"),
+                escape((node.ai_summary or "")[:50]),
             )
 
         console.print(table)
@@ -641,7 +673,7 @@ def _print_summary(snapshot: ArchSnapshot) -> None:
         console.print()
         console.print(f"[bold]Process Flows:[/] {len(snapshot.flows)}")
         for flow in snapshot.flows[:5]:
-            console.print(f"  * {flow.name} ({len(flow.steps)} steps): {flow.trigger}")
+            console.print(f"  * {escape(flow.name)} ({len(flow.steps)} steps): {escape(flow.trigger)}")
 
 
 if __name__ == "__main__":

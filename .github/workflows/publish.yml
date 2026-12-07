@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write   # required for trusted publishing
 
 jobs:
   build:
@@ -15,10 +14,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # the release check below needs master's history
 
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
+
+      # A tag is all it takes to publish, so a tag that is not a reviewed release must not:
+      # it has to point at a commit on master, and name the version in the package.
+      - name: Check the tag is a release of master
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' archilens/__init__.py)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match the package version ($version)."
+            exit 1
+          fi
+          git fetch --quiet origin master
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::Tag $GITHUB_REF_NAME points at a commit that is not on master."
+            exit 1
+          fi
 
       - name: Install build tools
         run: pip install build
@@ -37,6 +53,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
+    permissions:
+      id-token: write   # trusted publishing; only this job, not the one that runs the build backend
     steps:
       - name: Download dist artifacts
         uses: actions/download-artifact@v8

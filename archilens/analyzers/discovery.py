@@ -18,6 +18,7 @@ from pathlib import Path
 from archilens.analyzers.entry_points import detect_entry_points
 from archilens.analyzers.layout import ModuleLayout
 from archilens.config import ArchiLensConfig
+from archilens.utils import has_control_chars, inside
 
 logger = logging.getLogger(__name__)
 
@@ -152,8 +153,18 @@ def discover_files(
     all_paths = _candidate_paths(repo_path)
 
     for relative in all_paths:
+        # Linux allows a newline in a file name. Paths reach diagrams, reports and the PR
+        # comment line by line, so such a name could add lines of its own to any of them.
+        if has_control_chars(relative):
+            logger.warning("Skipping a file whose name contains control characters: %r", relative)
+            continue
         file_path = repo_path / relative
         if not file_path.is_file():
+            continue
+        # A link that leaves the repository is someone else's file (a hostile repository could
+        # point main.py at ~/.aws/credentials): never read it.
+        if not inside(file_path, repo_path):
+            logger.warning("Skipping %s: it links to a file outside the repository", relative)
             continue
 
         # Apply exclusion filters
@@ -296,10 +307,14 @@ def _is_test_file(relative_path: str) -> bool:
     """Detect test files by naming convention or by living in a test directory."""
     parts = Path(relative_path.replace("\\", "/").lower()).parts
     name = Path(parts[-1]).stem if parts else ""
-    test_indicators = ["test_", "_test", "tests", "spec_", "_spec", "specs"]
-    return any(name.startswith(t) or name.endswith(t) for t in test_indicators) or any(
-        d in _TEST_DIRS for d in parts[:-1]
+    # Whole words only. Matching "tests" anywhere at the end made contests.py and
+    # latest_specs.py test files, and a test file is left out of the analysis and the rules.
+    named_as_test = (
+        name in ("test", "tests", "conftest")
+        or name.startswith(("test_", "tests_", "spec_"))
+        or name.endswith(("_test", "_tests", "_spec", ".test", ".spec"))
     )
+    return named_as_test or any(d in _TEST_DIRS for d in parts[:-1])
 
 
 def entry_point_type(relative_path: str, patterns: list[dict[str, str]]) -> str | None:

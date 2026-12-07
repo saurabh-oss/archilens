@@ -517,7 +517,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0   # the diff needs the base commit
-      - uses: saurabh-oss/archilens@v0.18.2
+      - uses: saurabh-oss/archilens@v0.18.3
         with:
           fail-on-violations: "true"   # fail the job on rules with action: "fail"
           # Optional AI review in the PR comment, billed to your own key:
@@ -528,7 +528,7 @@ jobs:
 | Input | Default | Meaning |
 |---|---|---|
 | `repo-path` | `.` | Repository to analyse |
-| `install` | `archilens` | What to `pip install`: pin a release such as `archilens==0.18.2` (recommended) |
+| `install` | `archilens` | What to `pip install`: pin a release such as `archilens==0.18.3` (recommended) |
 | `enable-ai` | `false` | `"true"` opens the PR comment with an AI review. One request per push, plus one per entry-point file the PR adds (at most two). Needs `anthropic-api-key`; rule checks and `fail-on-violations` never use AI |
 | `ai-diagrams` | `false` | With `enable-ai`, `"true"` also adds AI module summaries, process flows and patterns to the uploaded diagrams: about one request per module on every run |
 | `anthropic-api-key` | — | Passed as `ANTHROPIC_API_KEY`. Store it as a secret in your own repository: usage is billed to your key, and GitHub doesn't pass secrets to PRs from forks |
@@ -562,31 +562,27 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read   # each job below asks for what it needs, and no more
 
 jobs:
-  architecture:
+  diagrams:        # on the default branch: regenerate the diagrams and commit them
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-
       - run: pip install "archilens[ai]"
 
       - name: Generate Diagrams
-        if: github.event_name == 'push'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: python -m archilens analyze --repo . --output .archilens/diagrams
 
       - name: Commit Diagrams
-        if: github.event_name == 'push'
         run: |
           git config user.name "ArchiLens Bot"
           git config user.email "archilens[bot]@users.noreply.github.com"
@@ -594,12 +590,28 @@ jobs:
           git diff --cached --quiet || git commit -m "docs: update architecture diagrams [skip ci]"
           git push
 
+  drift:           # on pull requests: check the rules; read-only, and no API key
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install archilens
+
       - name: PR Drift Detection
-        if: github.event_name == 'pull_request'
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: python -m archilens diff --base origin/${{ github.base_ref }} --head HEAD
+          BASE_REF: ${{ github.base_ref }}   # through the environment, never pasted into the script
+        run: python -m archilens diff --base "origin/$BASE_REF" --head HEAD
 ```
+
+**The rules file comes from the pull request.** On a pull request ArchiLens reads `.archilens.yml`
+from the pull request itself, so a PR can remove or relax the rules that judge it. When the file
+differs between base and head, the report opens with a notice saying so. If your rules are a gate,
+add `.archilens.yml` to `CODEOWNERS`; [SECURITY.md](SECURITY.md) has the details.
 
 ---
 
@@ -618,8 +630,13 @@ archilens/
 │   │   └── __init__.py           # Pydantic models (ArchSnapshot, nodes, edges, flows)
 │   ├── analyzers/
 │   │   ├── discovery.py          # File discovery + language detection
-│   │   ├── dependencies.py       # Static analysis (imports, classes, call graph)
+│   │   ├── layout.py             # Which directories are modules (source roots, workspaces)
 │   │   ├── treesitter.py         # Tree-sitter AST extraction (Python/JS/TS/Java/Kotlin/Go)
+│   │   ├── embedded.py           # The <script> blocks of Vue and Svelte files
+│   │   ├── resolution.py         # Import string -> repository file, per language
+│   │   ├── dependencies.py       # The graph: modules, classes, files of functions, imports
+│   │   ├── external.py           # External systems from third-party imports (the catalog)
+│   │   ├── entry_points.py       # Entry-point detection for process flows
 │   │   ├── diff.py               # Architecture diff + rule results between two refs
 │   │   ├── evolution.py          # Git history evolution & timeline
 │   │   └── git_utils.py          # Git ref checkout via blob reading
@@ -636,13 +653,15 @@ archilens/
 │   │   ├── server.py             # MCP server: architecture tools for coding agents
 │   │   └── cache.py              # SQLite snapshot cache
 │   ├── ai/
-│   │   └── __init__.py           # LLM integration (Anthropic/OpenAI/Ollama)
+│   │   ├── __init__.py           # LLM integration (Anthropic; others through the litellm extra)
+│   │   └── cache.py              # Content-addressed answer cache (~/.archilens/ai_cache.db)
 │   ├── utils/
 │   │   └── __init__.py           # Module glob matching
 │   └── templates/
 │       └── archilens.example.yml # Annotated config written by `archilens init`
 ├── docs/
-│   └── index.html                # GitHub Pages landing site
+│   ├── index.html                # GitHub Pages landing site
+│   └── configs/                  # Example configs: Spring, Django, NestJS
 ├── scripts/
 │   └── render_check.py           # Renders every diagram format with the official tools (CI)
 ├── action.yml                    # Composite GitHub Action (the Marketplace listing)
@@ -651,7 +670,7 @@ archilens/
 ├── tests/                        # pytest suite (CLI, analysis, generators, MCP, viewer)
 ├── .archilens.yml                # ArchiLens's own architecture rules, checked on every PR
 ├── .github/workflows/
-│   ├── ci.yml                    # Tests, Ruff, mypy
+│   ├── ci.yml                    # Tests (Linux, Windows, macOS), Ruff, mypy, diagram rendering
 │   ├── publish.yml               # PyPI release on v*.*.* tags
 │   └── archilens.yml             # Runs the ArchiLens action on ArchiLens's own PRs
 ├── pyproject.toml                # Project metadata + dependencies
@@ -717,10 +736,13 @@ python -m pip install -e ".[dev,viewer,mcp,ai]"
 # Run tests
 pytest tests/ -v --cov=archilens
 
-# Lint
-ruff check archilens/
+# Lint (what CI runs)
+ruff check archilens/ tests/ scripts/
 ruff format --check archilens/
 mypy archilens/
+
+# After changing a diagram generator: render every format with the official tools (needs Docker)
+python scripts/render_check.py
 ```
 
 ---
@@ -742,21 +764,35 @@ mypy archilens/
 - [x] PyPI release (`pip install archilens`)
 - [x] Per-language import resolution: JS/TS relative and path-alias imports, workspace packages, Java packages, Go module paths, Python `src/` layouts
 - [x] Rule types decoupled from rule names, capability-level rules, and a violation baseline so only new violations fail CI
-- [ ] VS Code extension
-- [ ] GitHub App (persistent bot with richer PR integration)
-- [ ] Monorepo support (multi-service cross-repo analysis)
-- [ ] OpenTelemetry integration (runtime architecture from traces)
+- [x] Optional AI review of each pull request's architectural impact, with token usage reported
+- [x] Vue and Svelte single-file components, `.mjs`/`.cjs`/`.mts`/`.cts`, framework import aliases, dynamic `import()`
+- [x] External systems detected from third-party imports, with no configuration
+- [x] Files of functions as components, and imports between the files of a module, on L2
+- [x] Example configs for Spring, Django and NestJS ([`docs/configs/`](docs/configs/))
+
+**Next, in this order:**
+
+- [ ] Kotlin ([#31](https://github.com/saurabh-oss/archilens/issues/31), in review), then Rust
+      ([#30](https://github.com/saurabh-oss/archilens/issues/30), open for a contributor), C#, Ruby and PHP
+- [ ] A `layers` rule type: declare an ordered stack once instead of one forbidden-dependency rule per pair
+- [ ] GitLab merge-request comments, and SARIF output for code-scanning tools
+- [ ] Service-level views for repositories that hold several services
+
+**Ideas, not scheduled:** a VS Code extension, a GitHub App, runtime architecture from OpenTelemetry traces.
 
 ---
 
 ## Contributing
 
-Contributions are welcome! Key areas:
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the steps for each area:
 
-1. **Language parsers** — Add Tree-sitter grammars for more languages (Ruby, Rust, C#, etc.)
-2. **Pattern detection** — Expand the set of recognized architectural patterns (CQRS, Saga, etc.)
-3. **VS Code extension** — TypeScript extension surfacing L2/L3 diagrams inline
-4. **GitHub App** — Probot/Node.js app for persistent PR bot integration
+1. **Language parsers:** Rust ([#30](https://github.com/saurabh-oss/archilens/issues/30)) is open; C#, Ruby
+   and PHP have no issue yet.
+2. **Example configs:** one for an application (a Go service, say) would show layering rules that the
+   three framework examples in [`docs/configs/`](docs/configs/) don't.
+3. **The external-system catalog:** a package ArchiLens should recognise is a one-line change in
+   `archilens/analyzers/external.py`.
+4. **Pattern detection:** more architectural patterns (CQRS, Saga, ...).
 
 ---
 

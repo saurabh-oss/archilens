@@ -16,7 +16,7 @@ inputs:
     default: "."
   install:
     description: >-
-      What to pip-install: a version spec such as "archilens==0.18.2" to pin a release
+      What to pip-install: a version spec such as "archilens==0.18.3" to pin a release
       (recommended), or a local path such as "." to test ArchiLens's own checkout.
     required: false
     default: "archilens"
@@ -95,10 +95,13 @@ runs:
       shell: bash
       env:
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        # Through the environment, not pasted into the script, so a value can't add commands.
+        REPO_PATH: ${{ inputs.repo-path }}
+        DIAGRAMS_OUTPUT: ${{ inputs.diagrams-output }}
       run: |
         archilens analyze \
-          --repo "${{ inputs.repo-path }}" \
-          --output "${{ inputs.diagrams-output }}" \
+          --repo "$REPO_PATH" \
+          --output "$DIAGRAMS_OUTPUT" \
           ${{ (inputs.enable-ai != 'true' || inputs.ai-diagrams != 'true') && '--no-ai' || '' }} \
           --verbose
 
@@ -108,6 +111,9 @@ runs:
       shell: bash
       env:
         ANTHROPIC_API_KEY: ${{ inputs.anthropic-api-key }}
+        REPO_PATH: ${{ inputs.repo-path }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       run: |
         report="$RUNNER_TEMP/arch-diff.md"
         rm -f "$report"
@@ -116,9 +122,9 @@ runs:
         # violated; that is handled by the last step so the PR comment still posts.
         status=0
         archilens diff \
-          --repo "${{ inputs.repo-path }}" \
-          --base "${{ github.event.pull_request.base.sha }}" \
-          --head "${{ github.event.pull_request.head.sha }}" \
+          --repo "$REPO_PATH" \
+          --base "$BASE_SHA" \
+          --head "$HEAD_SHA" \
           ${{ inputs.enable-ai == 'true' && '--ai' || '' }} \
           --output "$report" > /dev/null || status=$?
 
@@ -147,9 +153,16 @@ runs:
           const fs = require('fs');
           const diffContent = fs.readFileSync(process.env.ARCHILENS_REPORT, 'utf8');
 
-          // Every report starts with this heading; it identifies our earlier comment
-          // so the PR gets one comment that is updated, not one per push.
+          // Every report starts with this heading and ends with the hidden marker. They
+          // identify our earlier comment, so the PR gets one comment that is updated, not
+          // one per push.
           const marker = '## ArchiLens: Architecture Diff';
+          const hiddenMarker = '<!-- archilens:architecture-diff -->';
+          // Only a comment this workflow's token wrote. Anyone can post the heading: a
+          // comment found by its text alone could be a maintainer's quote, which would be
+          // overwritten, or an outsider's, who could then edit the report.
+          const isOurs = c => c.user && c.user.type === 'Bot' && c.body
+            && (c.body.includes(hiddenMarker) || c.body.startsWith(marker));
 
           const body = diffContent || `${marker}\n\nNo architecture changes detected.`;
 
@@ -160,7 +173,7 @@ runs:
               issue_number: context.issue.number,
             });
 
-            const existingComment = comments.find(c => c.body && c.body.includes(marker));
+            const existingComment = comments.find(isOurs);
 
             if (existingComment) {
               await github.rest.issues.updateComment({
@@ -198,6 +211,8 @@ runs:
     - name: Fail on Rule Violations
       if: github.event_name == 'pull_request' && inputs.fail-on-violations == 'true' && steps.drift.outputs.exit-code != '0'
       shell: bash
+      env:
+        VIOLATIONS: ${{ steps.drift.outputs.violations-count }}
       run: |
-        echo "::error::ArchiLens found ${{ steps.drift.outputs.violations-count }} architecture rule violation(s), at least one with action 'fail'. See the PR comment or the diff step for details."
+        echo "::error::ArchiLens found $VIOLATIONS architecture rule violation(s), at least one with action 'fail'. See the PR comment or the diff step for details."
         exit 1
