@@ -12,8 +12,8 @@ published once a fixed version is out. Reporters are credited unless they'd rath
 
 ## Supported versions
 
-Only the latest minor release (currently 0.15.x) gets security fixes. ArchiLens is 0.x, so upgrading
-is the fix.
+Only the latest release gets security fixes. ArchiLens is 0.x, so upgrading is the fix:
+`pip install -U archilens`, and the newest `@vX.Y.Z` of the action.
 
 ## What ArchiLens does with your code and keys
 
