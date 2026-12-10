@@ -7,6 +7,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.19.1] — 2026-12-10
+
 ### Fixed
 - **The viewer's module graph piled modules on top of one another.** Its force-directed layout ran
   with gravity at 80 times the default, which pulled every module into the centre, and capability
@@ -780,7 +784,8 @@ pointing at generated files not in the repository).
 - GitHub Action composite workflow
 - `.archilens.yml` configuration schema
 
-[Unreleased]: https://github.com/saurabh-oss/archilens/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/saurabh-oss/archilens/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/saurabh-oss/archilens/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/saurabh-oss/archilens/compare/v0.18.3...v0.19.0
 [0.18.3]: https://github.com/saurabh-oss/archilens/compare/v0.18.2...v0.18.3
 [0.18.2]: https://github.com/saurabh-oss/archilens/compare/v0.18.1...v0.18.2
