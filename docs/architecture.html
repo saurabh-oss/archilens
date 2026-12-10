@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How ArchiLens is built — the approach, the pipeline and the decisions behind it</title>
+  <meta name="description" content="A technical tour of ArchiLens: how it turns a Git repository into a dependency graph without running it, what it is built with, and the architectural decisions behind it.">
+  <meta property="og:type" content="article">
+  <meta property="og:title" content="How ArchiLens is built">
+  <meta property="og:description" content="From an import statement to an arrow on a diagram: the pipeline, the tools and the decisions behind ArchiLens.">
+  <meta property="og:image" content="https://saurabh-oss.github.io/archilens/og.png">
+  <meta property="og:url" content="https://saurabh-oss.github.io/archilens/architecture.html">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="theme-color" content="#070b14">
+  <link rel="canonical" href="https://saurabh-oss.github.io/archilens/architecture.html">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⬡</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <script defer src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js" integrity="sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I" crossorigin="anonymous"></script>
+  <style>
+    /* Same tokens as index.html, so the two pages read as one site. */
+    :root {
+      --bg: #070b14; --bg-2: #0b1120; --bg-3: #0f172a;
+      --card: rgba(255,255,255,.035); --card-2: rgba(255,255,255,.06);
+      --line: rgba(148,163,184,.14); --line-2: rgba(148,163,184,.28);
+      --text: #e8edf5; --muted: #98a2b8; --dim: #7b879c;
+      --blue: #5aa9ff; --violet: #a78bfa; --cyan: #67e8f9; --green: #4ade80; --amber: #fbbf24;
+      --grad: linear-gradient(135deg, #3b82f6 0%, #8b5cf6 55%, #22d3ee 100%);
+      --grad-soft: linear-gradient(135deg, rgba(59,130,246,.25), rgba(139,92,246,.18) 55%, rgba(34,211,238,.18));
+      --radius: 18px;
+      --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; overflow-x: clip; scroll-padding-top: 84px; }
+    body { font-family: var(--font); background: var(--bg); color: var(--text); line-height: 1.6; -webkit-font-smoothing: antialiased; }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre, .mono { font-family: var(--mono); }
+    code { font-size: .88em; background: rgba(255,255,255,.07); padding: 2px 6px; border-radius: 6px; color: #dbe4ff; overflow-wrap: anywhere; }
+    :focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; border-radius: 6px; }
+    .container { width: min(1120px, 100% - 40px); margin: 0 auto; }
+
+    /* ── Nav ── */
+    nav { position: sticky; top: 0; z-index: 50; padding: 14px 0; background: rgba(7,11,20,.78); backdrop-filter: blur(14px) saturate(140%); border-bottom: 1px solid var(--line); }
+    nav .container { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 19px; letter-spacing: -.02em; color: var(--text); }
+    .logo:hover { text-decoration: none; }
+    .logo .hex { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--grad); color: #fff; font-size: 17px; }
+    .nav-links { display: flex; align-items: center; gap: 2px; }
+    .nav-links a { color: var(--muted); font-size: 14px; font-weight: 500; padding: 8px 11px; border-radius: 10px; }
+    .nav-links a:hover { color: var(--text); background: rgba(255,255,255,.05); text-decoration: none; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 18px; border-radius: 12px; font-weight: 600; font-size: 14px; border: 1px solid transparent; }
+    .btn:hover { text-decoration: none; }
+    .btn-ghost { color: var(--text) !important; border-color: var(--line-2); background: rgba(255,255,255,.03); }
+    .btn-ghost:hover { background: rgba(255,255,255,.07) !important; }
+    .btn-sm { padding: 8px 14px; font-size: 13px; border-radius: 10px; }
+    @media (max-width: 900px) { .nav-links a.sec { display: none; } }
+
+    /* ── Hero ── */
+    header { position: relative; padding: 84px 0 56px; overflow: clip; }
+    .glow { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .32; pointer-events: none; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--cyan); }
+    .eyebrow::before { content: ''; width: 18px; height: 1px; background: currentColor; opacity: .7; }
+    h1 { font-size: clamp(36px, 5.4vw, 60px); font-weight: 800; letter-spacing: -.035em; line-height: 1.04; margin: 16px 0 20px; text-wrap: balance; }
+    .grad-text { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .lead { font-size: clamp(16px, 1.35vw, 19px); color: var(--muted); max-width: 720px; }
+    .facts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 28px; }
+    .facts span { font-family: var(--mono); font-size: 12.5px; color: #c7d2e5; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line-2); background: rgba(255,255,255,.03); }
+
+    /* ── Sections ── */
+    section { padding: 72px 0; border-top: 1px solid var(--line); }
+    h2 { font-size: clamp(26px, 3.4vw, 38px); font-weight: 800; letter-spacing: -.03em; line-height: 1.12; margin: 12px 0 14px; text-wrap: balance; }
+    h3 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+    .sub { color: var(--muted); max-width: 720px; }
+    .sub + .sub { margin-top: 12px; }
+
+    /* Principles */
+    .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 16px; margin-top: 32px; }
+    .tile { padding: 24px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); }
+    .tile .n { font-family: var(--mono); font-size: 12px; color: var(--cyan); letter-spacing: .08em; }
+    .tile h3 { margin: 10px 0 8px; }
+    .tile p { color: var(--muted); font-size: 14.5px; }
+
+    /* Pipeline */
+    .pipeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-top: 32px; counter-reset: step; list-style: none; }
+    .step { position: relative; padding: 20px 20px 18px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); counter-increment: step; }
+    .step::before { content: counter(step); display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; background: var(--grad-soft); border: 1px solid var(--line-2); font-family: var(--mono); font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+    .step h3 { font-size: 16px; margin-bottom: 6px; }
+    .step p { color: var(--muted); font-size: 14px; }
+    .step .file { display: inline-block; margin-top: 10px; font-family: var(--mono); font-size: 11.5px; color: var(--dim); }
+    .into { display: grid; justify-items: center; gap: 6px; margin: 22px 0; color: var(--dim); font-size: 13px; }
+    .into .arrow { width: 1px; height: 26px; background: linear-gradient(var(--line-2), var(--violet)); }
+    .snapshot { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; padding: 16px 28px; border-radius: 16px; background: var(--grad-soft); border: 1px solid rgba(139,92,246,.5); box-shadow: 0 20px 60px -30px rgba(99,102,241,.9); }
+    .snapshot b { font-family: var(--mono); font-size: 17px; }
+    .snapshot span { font-size: 13px; color: #c7d2e5; }
+    .outputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+    .out { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); font-size: 14px; }
+    .out b { display: block; margin-bottom: 2px; }
+    .out span { color: var(--muted); font-size: 13px; }
+
+    /* Worked example */
+    .trace { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 30px; }
+    .hop { position: relative; padding: 18px; border-radius: 16px; border: 1px solid var(--line); background: var(--bg-2); min-width: 0; }
+    .hop .k { font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--cyan); }
+    .hop pre { margin: 10px 0; font-size: 12.5px; line-height: 1.6; color: #dbe4ff; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .hop pre em { font-style: normal; color: var(--amber); }
+    .hop p { font-size: 13.5px; color: var(--muted); }
+    .hop:not(:last-child)::after { content: '→'; position: absolute; right: -11px; top: 50%; translate: 0 -50%; color: var(--violet); font-size: 18px; z-index: 1; }
+    @media (max-width: 900px) {
+      .trace { grid-template-columns: 1fr; }
+      .hop:not(:last-child)::after { content: '↓'; right: 50%; top: auto; bottom: -19px; translate: 50% 0; }
+    }
+
+    /* Diagrams */
+    .diagram { margin-top: 30px; border-radius: 20px; border: 1px solid var(--line-2); background: rgba(10,15,28,.8); overflow: hidden; }
+    .diagram .bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding: 11px 16px; border-bottom: 1px solid var(--line); font-size: 12.5px; color: var(--dim); }
+    .diagram .bar b { color: var(--text); font-weight: 600; }
+    .diagram .bar .real { display: inline-flex; align-items: center; gap: 8px; }
+    .diagram .bar .real::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 4px rgba(74,222,128,.18); }
+    .canvas { padding: 22px; overflow-x: auto; }
+    .canvas .mermaid-out { display: grid; place-items: center; min-width: var(--min, 0); }
+    .canvas svg { max-width: 100% !important; height: auto; }
+    /* Mermaid 11 ignores titleColor for flowchart clusters: subgraph names would be navy on navy. */
+    .canvas svg .cluster-label text, .canvas svg .cluster-label span, .canvas svg .cluster text { fill: #e8edf5 !important; color: #e8edf5 !important; }
+    .canvas svg .edgeLabel, .canvas svg .edgeLabel p { color: #cbd5e1 !important; }
+    .canvas .fallback { color: var(--muted); font-size: 13px; white-space: pre-wrap; font-family: var(--mono); }
+    .caption { margin-top: 12px; font-size: 13.5px; color: var(--dim); max-width: 760px; }
+    /* A wide diagram scrolls inside its card on a narrow screen; say so. */
+    @media (max-width: 900px) { .diagram .bar::after { content: 'Scroll sideways to see all of it →'; flex-basis: 100%; color: var(--cyan); } }
+
+    /* Rules list */
+    .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 12px; margin-top: 26px; list-style: none; }
+    .rules li { padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); font-size: 14px; color: var(--muted); }
+    .rules code { display: inline-block; margin-bottom: 4px; color: #dbe4ff; }
+
+    /* Decisions */
+    .decisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-top: 32px; }
+    .decision { padding: 24px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--card); }
+    .decision h3 { margin-bottom: 10px; }
+    .decision p { font-size: 14.5px; color: var(--muted); }
+    .decision p + p { margin-top: 10px; }
+    .decision .lbl { font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; margin-right: 6px; }
+    .decision .why { color: var(--green); }
+    .decision .cost { color: var(--amber); }
+
+    /* Tools table */
+    .table-wrap { margin-top: 28px; overflow-x: auto; border-radius: 16px; border: 1px solid var(--line); }
+    table { width: 100%; border-collapse: collapse; font-size: 14.5px; min-width: 520px; }
+    th, td { text-align: left; padding: 13px 18px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: var(--dim); font-weight: 600; background: rgba(255,255,255,.02); }
+    tr:last-child td { border-bottom: 0; }
+    td:first-child { color: var(--muted); white-space: nowrap; }
+
+    /* Limits */
+    .limits { margin-top: 24px; display: grid; gap: 10px; list-style: none; max-width: 800px; }
+    .limits li { padding-left: 22px; position: relative; color: var(--muted); }
+    .limits li::before { content: ''; position: absolute; left: 4px; top: .7em; width: 6px; height: 6px; border-radius: 50%; background: var(--amber); }
+    .limits b { color: var(--text); font-weight: 600; }
+
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 28px; }
+    footer { padding: 36px 0 44px; border-top: 1px solid var(--line); color: var(--dim); font-size: 13px; }
+    footer .container { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
+    footer a { color: var(--muted); margin-left: 18px; }
+    @media (max-width: 560px) { footer a { margin: 0 16px 0 0; } section { padding: 56px 0; } }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
+</head>
+<body>
+
+<nav>
+  <div class="container">
+    <a class="logo" href="./"><span class="hex">⬡</span> ArchiLens</a>
+    <div class="nav-links">
+      <a class="sec" href="#approach">Approach</a>
+      <a class="sec" href="#pipeline">Pipeline</a>
+      <a class="sec" href="#itself">Its own architecture</a>
+      <a class="sec" href="#pull-request">Pull requests</a>
+      <a class="sec" href="#decisions">Decisions</a>
+      <a class="sec" href="#tools">Tools</a>
+      <a class="btn btn-ghost btn-sm" href="https://github.com/saurabh-oss/archilens">★ GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header>
+  <div class="glow" style="width:640px;height:460px;left:-220px;top:-160px;background:radial-gradient(circle,#2563eb,transparent 65%)"></div>
+  <div class="glow" style="width:520px;height:520px;right:-240px;top:40px;background:radial-gradient(circle,#7c3aed,transparent 65%)"></div>
+  <div class="container">
+    <span class="eyebrow">Under the hood</span>
+    <h1>From an import statement to <span class="grad-text">an arrow on a diagram.</span></h1>
+    <p class="lead">
+      ArchiLens reads a Git repository without running it, turns its imports into a dependency graph,
+      and produces diagrams, rule checks and pull-request reports from that one graph. This page explains
+      how it does that, what it is built with, and the decisions behind it.
+    </p>
+    <div class="facts">
+      <span>about 10,000 lines of Python</span>
+      <span>600+ tests</span>
+      <span>6 languages parsed</span>
+      <span>3 diagram formats</span>
+      <span>35 MB install, no LLM SDK</span>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<section id="approach">
+  <div class="container">
+    <span class="eyebrow">The approach</span>
+    <h2>Derive a model from the code. Everything else is a view of it.</h2>
+    <p class="sub">Most architecture tools either draw a diagram once or ask a language model to describe the code. ArchiLens does neither. It builds a model deterministically and treats diagrams, rules and reports as different ways of looking at it.</p>
+    <div class="three">
+      <div class="tile"><div class="n">01</div><h3>Static first</h3><p>Parsing, import resolution, the graph, the rules and the diff use no AI. The same commit always gives the same result, which is what lets it gate a build.</p></div>
+      <div class="tile"><div class="n">02</div><h3>AI only describes</h3><p>With your own key, a model adds module summaries, process flows and a review of each pull request. No rule and no exit code depends on what it writes.</p></div>
+      <div class="tile"><div class="n">03</div><h3>One model, many outputs</h3><p>The diagrams, the pull-request comment, the viewer, the history report and the MCP server all read the same snapshot object.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="pipeline">
+  <div class="container">
+    <span class="eyebrow">The pipeline</span>
+    <h2>Seven steps from a repository to a snapshot.</h2>
+    <p class="sub">The orchestrator is one function in <code>archilens/engine</code>. Each step is a module under <code>archilens/analyzers</code> that knows nothing about diagrams or AI.</p>
+    <ol class="pipeline">
+      <li class="step"><h3>Configuration</h3><p>Loads <code>.archilens.yml</code> into typed dataclasses and rejects a rule that could never fire.</p><span class="file">config/</span></li>
+      <li class="step"><h3>Discovery</h3><p>Lists files with <code>git ls-files</code>, so <code>.gitignore</code> is respected. Detects languages and marks test files.</p><span class="file">analyzers/discovery.py</span></li>
+      <li class="step"><h3>Modules</h3><p>Groups files into modules. A module is a directory, found from source roots such as <code>src/main/java</code> and from workspace packages.</p><span class="file">analyzers/layout.py</span></li>
+      <li class="step"><h3>Parsing</h3><p>Tree-sitter queries extract imports, classes and functions. Vue and Svelte files are read through their <code>&lt;script&gt;</code> blocks.</p><span class="file">analyzers/treesitter.py</span></li>
+      <li class="step"><h3>Resolution</h3><p>Maps each import string to a file in the repository, with separate logic for each language.</p><span class="file">analyzers/resolution.py</span></li>
+      <li class="step"><h3>Graph</h3><p>Builds nodes (modules, classes, files of functions) and edges. An edge's weight is the number of imports behind it.</p><span class="file">analyzers/dependencies.py</span></li>
+      <li class="step"><h3>External systems</h3><p>Imports that resolve to no file are matched against a catalog, so <code>psycopg2</code> becomes PostgreSQL.</p><span class="file">analyzers/external.py</span></li>
+    </ol>
+    <div class="into">
+      <span class="arrow"></span>
+      <div class="snapshot"><b>ArchSnapshot</b><span>nodes · edges · process flows · external systems</span></div>
+      <span class="arrow"></span>
+    </div>
+    <div class="outputs">
+      <div class="out"><b>Diagrams</b><span>four levels, in Mermaid, D2 or PlantUML</span></div>
+      <div class="out"><b>Rule check</b><span>forbidden dependencies, cycles, fan-out</span></div>
+      <div class="out"><b>Diff</b><span>what a pull request changed</span></div>
+      <div class="out"><b>History</b><span>the same analysis across tags</span></div>
+      <div class="out"><b>Viewer</b><span>a local page to browse the levels</span></div>
+      <div class="out"><b>MCP server</b><span>answers for coding agents</span></div>
+    </div>
+  </div>
+</section>
+
+<section id="example">
+  <div class="container">
+    <span class="eyebrow">A worked example</span>
+    <h2>What happens to one import.</h2>
+    <p class="sub">The step that matters most is resolution. An import is only a string until ArchiLens finds the file it means, and only a file in the repository can become a dependency.</p>
+    <div class="trace">
+      <div class="hop"><div class="k">In the source</div><pre>// orders/OrderService.kt
+import <em>com.acme.billing.Invoice</em></pre><p>Tree-sitter finds the import node. A comment or a string that looks like an import is not one.</p></div>
+      <div class="hop"><div class="k">Resolved</div><pre>com.acme.billing.Invoice
+→ <em>billing/Invoice.kt</em></pre><p>Kotlin and Java share one class index, so the target may be a file in either language.</p></div>
+      <div class="hop"><div class="k">Lifted to modules</div><pre>orders/OrderService.kt
+→ billing/Invoice.kt
+<em>orders → billing</em></pre><p>Each file belongs to a module. Two files in different modules make a module dependency.</p></div>
+      <div class="hop"><div class="k">On the diagram</div><pre>orders <em>──▶</em> billing
+weight 1</pre><p>Every such import adds to the edge's weight, which the diagram draws as line width.</p></div>
+    </div>
+    <p class="caption">An import that resolves to no file is not thrown away. <code>import org.springframework.kafka.core.KafkaTemplate</code> matches the catalog, and Kafka appears on the system-context diagram with the modules that use it.</p>
+  </div>
+</section>
+
+<section id="model">
+  <div class="container">
+    <span class="eyebrow">The model</span>
+    <h2>The snapshot is the contract.</h2>
+    <p class="sub">Analyzers produce an <code>ArchSnapshot</code>; everything else consumes one. A new language touches only the left of this picture, and a new output only the right.</p>
+    <div class="diagram">
+      <div class="bar"><b>Who produces the snapshot, and who reads it</b><span>dashed: optional</span></div>
+      <div class="canvas"><div class="mermaid-out" style="--min:760px" role="img" aria-label="A Git repository and its config feed the analyzers, which produce one snapshot. Generators, the rule engine, the diff, history, the viewer and the MCP server read that snapshot. AI enrichment adds to it optionally."></div></div>
+      <script type="text/plain" class="mermaid-src">
+flowchart LR
+    repo[("Git repository")] --> an["Analyzers<br/><small>discover · parse · resolve</small>"]
+    cfg[".archilens.yml"] --> an
+    an --> snap{{"ArchSnapshot"}}
+    ai["AI enrichment<br/><small>summaries · flows</small>"] -.-> snap
+    snap --> gen["Generators"] --> o1["Mermaid · D2 · PlantUML"]
+    snap --> rules["Rule engine"] --> o2["check · CI gate"]
+    snap --> diff["Diff"] --> o3["Pull-request comment"]
+    snap --> hist["History"] --> o4["Timeline across tags"]
+    snap --> viewer["Viewer"]
+    snap --> mcp["MCP server"] --> o6["Coding agents"]
+    classDef hub fill:#4c1d95,stroke:#a78bfa,color:#fff
+    classDef soft fill:#111827,stroke:#475569,color:#cbd5e1
+    class snap hub
+    class o1,o2,o3,o4,o6,repo,cfg soft
+      </script>
+    </div>
+  </div>
+</section>
+
+<section id="itself">
+  <div class="container">
+    <span class="eyebrow">Its own architecture</span>
+    <h2>ArchiLens, as ArchiLens sees it.</h2>
+    <p class="sub">This is the module diagram ArchiLens generates for its own repository: every box and arrow below comes from its imports. The five groups are business capabilities declared in its <code>.archilens.yml</code>, and line width shows how many imports a dependency carries.</p>
+    <div class="diagram">
+      <div class="bar"><span class="real"><b>Real output</b> · <code>archilens analyze</code> on this repository at v0.19.0</span><span>drawn top-down here to fit the page</span></div>
+      <div class="canvas"><div class="mermaid-out" style="--min:900px" role="img" aria-label="Module diagram of ArchiLens. Core holds the CLI, config, engine, models, rules and utils. Static Analysis holds the analyzers. Diagram Generation holds the generators. AI Enrichment holds the AI module. Integrations holds the viewer and the MCP server. The engine depends on analyzers, generators and AI; nothing depends on the CLI; models depend on nothing."></div></div>
+      <script type="text/plain" class="mermaid-src">
+flowchart TB
+    classDef module fill:#1168bd,stroke:#5aa0e6,color:#fff
+    classDef small fill:#2a74c4,stroke:#7cb4ec,color:#fff
+
+    subgraph Core["Core"]
+        module_archilens["Archilens"]:::module
+        module_archilens_config["Config"]:::module
+        module_archilens_engine["Engine"]:::module
+        module_archilens_models["Models"]:::module
+        module_archilens_rules["Rules"]:::module
+        module_archilens_utils["Utils"]:::module
+    end
+
+    subgraph Static_Analysis["Static Analysis"]
+        module_archilens_analyzers["Analyzers"]:::module
+    end
+
+    subgraph Diagram_Generation["Diagram Generation"]
+        module_archilens_generators["Generators"]:::module
+    end
+
+    subgraph AI_Enrichment["AI Enrichment"]
+        module_archilens_ai["Ai"]:::module
+    end
+
+    subgraph Integrations["Integrations"]
+        module_archilens_mcp["Mcp"]:::module
+        module_archilens_viewer["Viewer"]:::module
+    end
+
+    module_scripts["Scripts<br/><small>345 LOC</small>"]:::module
+
+    module_archilens --> module_archilens_analyzers
+    module_archilens --> module_archilens_config
+    module_archilens --> module_archilens_engine
+    module_archilens --> module_archilens_generators
+    module_archilens --> module_archilens_mcp
+    module_archilens --> module_archilens_models
+    module_archilens --> module_archilens_rules
+    module_archilens --> module_archilens_viewer
+    module_archilens_ai --> module_archilens_config
+    module_archilens_ai --> module_archilens_models
+    module_archilens_analyzers --> module_archilens_config
+    module_archilens_analyzers --> module_archilens_models
+    module_archilens_analyzers --> module_archilens_rules
+    module_archilens_analyzers --> module_archilens_utils
+    module_archilens_engine --> module_archilens_ai
+    module_archilens_engine --> module_archilens_analyzers
+    module_archilens_engine --> module_archilens_config
+    module_archilens_engine --> module_archilens_generators
+    module_archilens_engine --> module_archilens_models
+    module_archilens_engine --> module_archilens_utils
+    module_archilens_generators --> module_archilens_config
+    module_archilens_generators --> module_archilens_models
+    module_archilens_generators --> module_archilens_utils
+    module_archilens_mcp --> module_archilens_config
+    module_archilens_mcp --> module_archilens_engine
+    module_archilens_mcp --> module_archilens_models
+    module_archilens_mcp --> module_archilens_rules
+    module_archilens_rules --> module_archilens_config
+    module_archilens_rules --> module_archilens_models
+    module_archilens_rules --> module_archilens_utils
+    module_archilens_viewer --> module_archilens_config
+    module_archilens_viewer --> module_archilens_engine
+    module_archilens_viewer --> module_archilens_generators
+    module_archilens_viewer --> module_archilens_models
+    module_scripts --> module_archilens_config
+    module_scripts --> module_archilens_engine
+    module_scripts --> module_archilens_generators
+    module_scripts --> module_archilens_models
+    linkStyle 1,2,3,5,6,7,8,9,12,16,17,18,19,23,24,26,27,28,29,30,31,32,33,34,35,36,37 stroke-width:1px
+    linkStyle 4,14,20,25 stroke-width:2px
+    linkStyle 10,13,22 stroke-width:2.5px
+    linkStyle 11,15 stroke-width:3px
+    linkStyle 21 stroke-width:3.5px
+    linkStyle 0 stroke-width:4px
+      </script>
+    </div>
+    <p class="caption">"Archilens" is the top-level module, which holds only the command-line interface. It imports eight other modules; nothing imports it.</p>
+
+    <h3 style="margin-top:44px">The rules it holds itself to</h3>
+    <p class="sub" style="margin-top:8px">The same file declares seven rules, checked on every pull request to this repository by the ArchiLens action. They are the architecture above, written down so it cannot drift.</p>
+    <ul class="rules">
+      <li><code>models-are-a-leaf</code><br>The data model imports nothing else in the package.</li>
+      <li><code>analysis-without-ai</code><br>Static analysis never imports the AI code.</li>
+      <li><code>analysis-without-rendering</code><br>Analyzers never import a diagram generator.</li>
+      <li><code>generators-independent-of-integrations</code><br>Generators never import the viewer or the MCP server.</li>
+      <li><code>nothing-depends-on-the-cli</code><br>The command line is an entry point, not a library.</li>
+      <li><code>acyclic-modules</code><br>No cycle between modules.</li>
+      <li><code>small-surface</code><br>A warning when a module depends on more than eight others.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="pull-request">
+  <div class="container">
+    <span class="eyebrow">On a pull request</span>
+    <h2>Two analyses, one comparison.</h2>
+    <p class="sub">The diff is not a text diff. ArchiLens analyses the base commit and the head commit separately and compares the two snapshots. It reads both trees straight from Git's object store into temporary directories, so the working tree is never touched and no hook runs.</p>
+    <div class="diagram">
+      <div class="bar"><b>What the GitHub Action does on each push to a pull request</b><span>the model step runs only with <code>enable-ai</code></span></div>
+      <div class="canvas"><div class="mermaid-out" style="--min:760px" role="img" aria-label="Sequence: the GitHub Action passes the base and head commits to archilens diff, which reads both trees from Git, analyses each, compares the snapshots, asks the rule engine which violations are new, optionally asks a model for a review, and returns a report that the action posts as one updated comment."></div></div>
+      <script type="text/plain" class="mermaid-src">
+sequenceDiagram
+    participant A as GitHub Action
+    participant D as archilens diff
+    participant G as Git objects
+    participant R as Rule engine
+    participant M as Model
+    participant P as Pull request
+    A->>D: base and head commit
+    D->>G: read both trees
+    G-->>D: two temporary directories
+    D->>D: analyse base, analyse head
+    D->>D: compare the two snapshots
+    D->>R: violations on base and on head
+    R-->>D: which are new
+    opt enable-ai is on
+        D->>M: change table, changed files, outlines
+        M-->>D: summary and points to check
+    end
+    D-->>A: report and exit code
+    A->>P: create or update one comment
+      </script>
+    </div>
+    <p class="caption">Only a violation the pull request introduces can fail the build. One that is already on the base branch is listed as existing. The model's text is escaped before it is posted and cannot change the violation count or the exit code.</p>
+  </div>
+</section>
+
+<section id="decisions">
+  <div class="container">
+    <span class="eyebrow">Architectural decisions</span>
+    <h2>What was chosen, why, and what it costs.</h2>
+    <div class="decisions">
+      <div class="decision"><h3>Resolve imports to files; never match by name</h3>
+        <p><span class="lbl why">Why</span>An early version matched import strings loosely and found dependencies in two of seven test projects. Resolving to a real file is also why a local package named <code>kafka</code> is never mistaken for Kafka.</p>
+        <p><span class="lbl cost">Cost</span>A resolver for each language: Python packages, <code>tsconfig</code> paths and workspaces, the JVM class index, Go module paths.</p></div>
+      <div class="decision"><h3>Static analysis decides; AI only describes</h3>
+        <p><span class="lbl why">Why</span>A build gate has to give the same answer for the same commit, and has to work with no API key.</p>
+        <p><span class="lbl cost">Cost</span>No semantic understanding. Wiring done by a string token or a container lookup leaves no import, so it is invisible.</p></div>
+      <div class="decision"><h3>A module is a directory</h3>
+        <p><span class="lbl why">Why</span>It needs no configuration, it is predictable, and it matches how teams already talk about their code.</p>
+        <p><span class="lbl cost">Cost</span>An unusual layout needs a few lines of config, and sample or tooling folders have to be excluded.</p></div>
+      <div class="decision"><h3>A curated catalog for external systems</h3>
+        <p><span class="lbl why">Why</span>A hand-written list of import roots never invents a system and needs no model. Only an import that resolves to no file is looked up.</p>
+        <p><span class="lbl cost">Cost</span>A package outside the catalog is missed until someone adds a line for it.</p></div>
+      <div class="decision"><h3>Only new violations fail the build</h3>
+        <p><span class="lbl why">Why</span>Rules can be adopted on a codebase that already breaks them, without fixing everything first.</p>
+        <p><span class="lbl cost">Cost</span>Existing violations stay until someone removes them. They are listed on every report so they are not forgotten.</p></div>
+      <div class="decision"><h3>Read Git objects; never check out</h3>
+        <p><span class="lbl why">Why</span><code>diff</code> and <code>history</code> compare commits without touching the working tree or running a hook, and both sides are analysed by the same code.</p>
+        <p><span class="lbl cost">Cost</span>The commits must be present, so a CI checkout needs full history.</p></div>
+      <div class="decision"><h3>Diagrams are text, with stated limits</h3>
+        <p><span class="lbl why">Why</span>Mermaid, D2 and PlantUML files live in the repository and render on GitHub. A module diagram draws at most 40 dependencies and a component diagram 60 boxes, because past that nobody can read one.</p>
+        <p><span class="lbl cost">Cost</span>A large project's diagram is a selection. Each one says what it left out, with the full list in a table.</p></div>
+      <div class="decision"><h3>A slim install; everything else is an extra</h3>
+        <p><span class="lbl why">Why</span>The base package is 35 MB with no LLM SDK, so it is cheap to add to a CI job. AI, the viewer and the MCP server install separately.</p>
+        <p><span class="lbl cost">Cost</span>Features fail with an install hint until their extra is present.</p></div>
+      <div class="decision"><h3>Everything from the repository is untrusted</h3>
+        <p><span class="lbl why">Why</span>A file can be named anything, and code in a pull request can steer a model. Names, config values and model text are escaped before they reach a diagram or a comment, and no file outside the repository is read.</p>
+        <p><span class="lbl cost">Cost</span>Escaping in every generator, and tests that each attack stays blocked.</p></div>
+      <div class="decision"><h3>AI answers are cached by content</h3>
+        <p><span class="lbl why">Why</span>The key is a hash of the model, effort, schema and prompt. An unchanged module costs nothing on the next run and keeps the same wording.</p>
+        <p><span class="lbl cost">Cost</span>A local SQLite file, pruned after 90 days without use.</p></div>
+      <div class="decision"><h3>Tested against real renderers and real projects</h3>
+        <p><span class="lbl why">Why</span>Unit tests passed on syntax the renderers rejected, and every language change found bugs on real code. CI renders each diagram with the official tools, and changes are run on projects such as Django, NestJS and Now in Android.</p>
+        <p><span class="lbl cost">Cost</span>A slower CI job, and manual runs before a release.</p></div>
+      <div class="decision"><h3>Its own rules, enforced on itself</h3>
+        <p><span class="lbl why">Why</span>The seven rules above run on every pull request to ArchiLens. They have caught real drift, such as the command line quietly gaining a ninth dependency.</p>
+        <p><span class="lbl cost">Cost</span>Some changes need a detour to keep a boundary intact.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="tools">
+  <div class="container">
+    <span class="eyebrow">Built with</span>
+    <h2>The tools, and what each is for.</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Purpose</th><th>Tool</th></tr></thead>
+        <tbody>
+          <tr><td>Parsing</td><td>Tree-sitter, with grammars for Python, JavaScript, TypeScript, Java, Kotlin and Go</td></tr>
+          <tr><td>Graph and cycles</td><td>NetworkX</td></tr>
+          <tr><td>Data model</td><td>Pydantic</td></tr>
+          <tr><td>Command line</td><td>Click and Rich</td></tr>
+          <tr><td>Git access</td><td>GitPython, plus <code>git ls-files</code></td></tr>
+          <tr><td>Diagram formats</td><td>Mermaid, D2 and PlantUML, written as text</td></tr>
+          <tr><td>AI <small>(optional)</small></td><td>The Anthropic SDK with structured outputs; other providers through LiteLLM</td></tr>
+          <tr><td>Viewer <small>(optional)</small></td><td>Flask, with Mermaid and Cytoscape in the browser</td></tr>
+          <tr><td>Agents <small>(optional)</small></td><td>The MCP Python SDK</td></tr>
+          <tr><td>Quality</td><td>pytest, Ruff, and mypy in strict mode</td></tr>
+          <tr><td>Delivery</td><td>GitHub Actions, and PyPI trusted publishing on a version tag</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="limits">
+  <div class="container">
+    <span class="eyebrow">Known limits</span>
+    <h2>What it does not do.</h2>
+    <ul class="limits">
+      <li><b>Dependencies are imports.</b> Injection by string token, reflection and container lookups are not seen.</li>
+      <li><b>Modules are directories.</b> A codebase organised some other way needs configuration.</li>
+      <li><b>Six languages are parsed.</b> C#, Rust, Ruby and PHP files are grouped into modules but not analysed, and ArchiLens says so on the diagram.</li>
+      <li><b>Process flows come from a model.</b> They are inferred from entry-point files and can be wrong.</li>
+      <li><b>The rules file is read from the pull request.</b> A pull request can change the rules that judge it, so the report says when it has.</li>
+    </ul>
+    <div class="cta">
+      <a class="btn btn-ghost" href="./">← Back to the overview</a>
+      <a class="btn btn-ghost" href="https://github.com/saurabh-oss/archilens/blob/master/CONTRIBUTING.md">Contribute a language or a config</a>
+      <a class="btn btn-ghost" href="https://github.com/saurabh-oss/archilens/blob/master/SECURITY.md">Security notes</a>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="container">
+    <div><span style="color:var(--blue)">⬡</span> ArchiLens · MIT License · built with Claude</div>
+    <div>
+      <a href="./">Overview</a>
+      <a href="https://github.com/saurabh-oss/archilens">GitHub</a>
+      <a href="https://github.com/saurabh-oss/archilens/blob/master/CHANGELOG.md">Changelog</a>
+      <a href="https://github.com/saurabh-oss/archilens/blob/master/LICENSE">License</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+  // Render each diagram from the hidden source beside it. If Mermaid can't load or a
+  // diagram fails, show the source: it is still a readable description.
+  window.addEventListener('DOMContentLoaded', async () => {
+    const sources = Array.from(document.querySelectorAll('script.mermaid-src'));
+    const fallback = (out, src) => { out.innerHTML = ''; const pre = document.createElement('pre'); pre.className = 'fallback'; pre.textContent = src; out.appendChild(pre); };
+    if (typeof mermaid === 'undefined') {
+      sources.forEach(pre => fallback(pre.parentElement.querySelector('.mermaid-out'), pre.textContent.trim()));
+      return;
+    }
+    // Mermaid sizes each box from the text it measures, so the fonts must be loaded first:
+    // measured in the fallback font and drawn in Inter, every label is clipped.
+    try {
+      await Promise.all([document.fonts.load('500 13px Inter'), document.fonts.load('600 13px Inter'), document.fonts.load('700 13px Inter')]);
+      await document.fonts.ready;
+    } catch (error) { /* draw with whatever font is there */ }
+    mermaid.initialize({
+      startOnLoad: false, theme: 'base', securityLevel: 'strict',
+      themeVariables: {
+        darkMode: true, background: '#0b1120', primaryColor: '#1d4ed8', primaryTextColor: '#e8edf5', primaryBorderColor: '#3b82f6',
+        lineColor: '#94a3b8', secondaryColor: '#1e293b', tertiaryColor: '#111827', clusterBkg: 'rgba(99,102,241,.14)', clusterBorder: '#6366f1',
+        titleColor: '#e8edf5', nodeTextColor: '#ffffff', textColor: '#e8edf5', actorLineColor: '#475569', activationBkgColor: '#1e293b', activationBorderColor: '#64748b',
+        edgeLabelBackground: '#111827', fontFamily: 'Inter, system-ui, sans-serif', fontSize: '13px',
+        actorBkg: '#1d4ed8', actorBorder: '#3b82f6', actorTextColor: '#fff', signalColor: '#cbd5e1', signalTextColor: '#e8edf5',
+        labelBoxBkgColor: '#1e293b', labelBoxBorderColor: '#475569', labelTextColor: '#e8edf5', loopTextColor: '#e8edf5',
+        noteBkgColor: '#1e293b', noteTextColor: '#e8edf5',
+      },
+      flowchart: { htmlLabels: true, curve: 'basis', padding: 8, nodeSpacing: 26, rankSpacing: 46 },
+      sequence: { wrap: true, width: 150, messageMargin: 34, mirrorActors: false, actorMargin: 24 },
+    });
+    for (let i = 0; i < sources.length; i++) {
+      const src = sources[i].textContent.trim();
+      const out = sources[i].parentElement.querySelector('.mermaid-out');
+      try {
+        const { svg } = await mermaid.render(`arch${i}`, src);
+        out.innerHTML = svg;
+      } catch (error) {
+        fallback(out, src);
+      }
+    }
+  });
+</script>
+</body>
+</html>
