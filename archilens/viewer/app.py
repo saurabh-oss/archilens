@@ -68,6 +68,7 @@ def create_app(repo_path: str | Path, use_ai: bool = False, host: str = "127.0.0
         generate_process_flow,
         generate_system_context,
     )
+    from archilens.viewer.layout import layered_layout, node_size
 
     app = Flask(__name__, template_folder=str(Path(__file__).parent / "templates"))
     repo_path = Path(repo_path).resolve()
@@ -211,8 +212,9 @@ def create_app(repo_path: str | Path, use_ai: bool = False, host: str = "127.0.0
         """
         Return L1 module architecture as Cytoscape.js elements JSON.
 
-        Includes compound nodes for capability groups, module nodes sized
-        by LOC, and weighted edges.  Suitable for graphs with 500+ nodes.
+        Includes compound nodes for capability groups, module nodes sized to
+        their labels, weighted edges, and a position for every module: the
+        layered layout from ``viewer.layout``, in which nothing overlaps.
         """
         snapshot, _ = _get_snapshot()
         modules = snapshot.get_module_nodes()
@@ -220,9 +222,13 @@ def create_app(repo_path: str | Path, use_ai: bool = False, host: str = "127.0.0
         cy_nodes = []
         cy_edges = []
 
-        # Capability parent nodes
+        # Capability parent nodes (only those with a module to hold: an empty box would
+        # sit at the origin, on top of whatever is there)
+        used = {node.capability for node in modules if node.capability}
         cap_index: dict[str, str] = {}
         for i, cap_name in enumerate(snapshot.capability_map):
+            if cap_name not in used:
+                continue
             cap_id = f"cap__{cap_name.replace(' ', '_')}"
             cap_index[cap_name] = cap_id
             cy_nodes.append(
@@ -237,22 +243,41 @@ def create_app(repo_path: str | Path, use_ai: bool = False, host: str = "127.0.0
                 }
             )
 
-        # Module nodes
+        # Module nodes: the name, and its size in lines of code on a second line
+        sizes: dict[str, tuple[int, int]] = {}
+        group_of: dict[str, str] = {}
+        module_elements: list[dict[str, Any]] = []
         for node in modules:
+            lines = [node.name] + ([f"{node.lines_of_code:,} LOC"] if node.lines_of_code else [])
+            sizes[node.id] = node_size(lines)
             data: dict[str, Any] = {
                 "id": node.id,
-                "label": node.name,
+                "name": node.name,
+                "label": "\n".join(lines),
                 "loc": node.lines_of_code,
                 "capability": node.capability or "",
                 "summary": node.ai_summary or "",
                 "type": "module",
+                "w": sizes[node.id][0],
+                "h": sizes[node.id][1],
             }
             if node.capability and node.capability in cap_index:
-                data["parent"] = cap_index[node.capability]
-            cy_nodes.append({"data": data, "classes": "module-node"})
+                data["parent"] = group_of[node.id] = cap_index[node.capability]
+            module_elements.append({"data": data, "classes": "module-node"})
 
         # Edges — only between nodes in this graph
         module_ids = {n.id for n in modules}
+        dependencies = [
+            (e.source, e.target) for e in snapshot.edges if e.source in module_ids and e.target in module_ids
+        ]
+        titles = {cap_id: cap_name for cap_name, cap_id in cap_index.items()}
+        positions = layered_layout(sizes, dependencies, group_of, titles)
+        for element in module_elements:
+            x, y = positions[element["data"]["id"]]
+            element["data"]["x"], element["data"]["y"] = x, y  # kept, so "Layered" can be chosen again
+            element["position"] = {"x": x, "y": y}
+        cy_nodes.extend(module_elements)
+
         for i, edge in enumerate(snapshot.edges):
             if edge.source in module_ids and edge.target in module_ids:
                 cy_edges.append(
@@ -566,8 +591,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         <button class="zoom-btn" onclick="cyFit()">Fit</button>
         <button class="zoom-btn" onclick="cyReLayout()">Re-layout</button>
         <select id="layout-select" onchange="cyReLayout()">
-          <option value="cose">Force (CoSE)</option>
-          <option value="breadthfirst">Hierarchical</option>
+          <option value="layered">Layered (dependencies point down)</option>
+          <option value="cose">Force-directed</option>
+          <option value="breadthfirst">Tree</option>
           <option value="grid">Grid</option>
           <option value="circle">Circle</option>
         </select>
@@ -771,14 +797,13 @@ async function loadCytoscapeL1() {
           'text-valign':         'center',
           'text-halign':         'center',
           'shape':               'round-rectangle',
-          'width':               (ele) => {
-            const loc = ele.data('loc') || 0;
-            return Math.min(180, Math.max(60, 60 + loc / 60));
-          },
-          'height':              32,
+          // Sized by the server to fit the label; the layered layout relies on these.
+          'width':               'data(w)',
+          'height':              'data(h)',
           'cursor':              'pointer',
           'text-wrap':           'wrap',
-          'text-max-width':       160,
+          'text-max-width':      (ele) => ele.data('w') - 12,
+          'line-height':          1.35,
         }
       },
       // Edges
@@ -786,7 +811,7 @@ async function loadCytoscapeL1() {
         selector: 'edge',
         style: {
           'width':                  (ele) => Math.min(5, Math.max(1, ele.data('weight') / 5)),
-          'line-color':             '#30363d',
+          'line-color':             '#484f58',
           'target-arrow-color':     '#8b949e',
           'target-arrow-shape':     'triangle',
           'curve-style':            'bezier',
@@ -809,7 +834,7 @@ async function loadCytoscapeL1() {
         }
       },
     ],
-    layout: _cyLayout('cose'),
+    layout: { name: 'preset', fit: true, padding: 40 },  // the layered positions sent with the nodes
     wheelSensitivity: 0.2,
     minZoom: 0.05,
     maxZoom: 4,
@@ -827,7 +852,7 @@ async function loadCytoscapeL1() {
   _cy.on('mouseover', '.module-node', (evt) => {
     const d = evt.target.data();
     tooltip.innerHTML =
-      '<strong>' + esc(d.label) + '</strong>' +
+      '<strong>' + esc(d.name) + '</strong>' +
       (d.capability ? '<div class="cap">' + esc(d.capability) + '</div>' : '') +
       '<div>' + (d.loc ? d.loc.toLocaleString() + ' LOC' : '') + '</div>' +
       (d.summary ? '<div class="summary">' + esc(d.summary.slice(0, 120)) + '</div>' : '');
@@ -844,26 +869,38 @@ async function loadCytoscapeL1() {
 
 function _cyLayout(name) {
   if (name === 'cose') {
+    // gravity was 80 (the default is 1), which pulled every module into the centre.
     return {
       name:            'cose',
       animate:          false,
-      nodeRepulsion:    450000,
-      idealEdgeLength:  100,
-      edgeElasticity:   100,
-      nestingFactor:      5,
-      gravity:           80,
-      numIter:         1000,
-      initialTemp:      200,
-      coolingFactor:    0.95,
+      nodeDimensionsIncludeLabels: true,
+      nodeOverlap:       40,
+      nodeRepulsion:    () => 16000,
+      idealEdgeLength:  () => 130,
+      edgeElasticity:   () => 60,
+      nestingFactor:     1.2,
+      gravity:           1,
+      componentSpacing:  90,
+      numIter:         2500,
+      padding:           40,
     };
   }
-  return { name, animate: false, padding: 30 };
+  return { name, animate: false, padding: 40, nodeDimensionsIncludeLabels: true, spacingFactor: 1.15 };
 }
 
 function cyFit()      { if (_cy) _cy.fit(undefined, 40); }
 function cyReLayout() {
   if (!_cy) return;
   const name = document.getElementById('layout-select').value;
+  if (name === 'layered') {
+    // Back to the positions the server computed. Only the modules are placed: a
+    // capability's box follows the modules inside it.
+    _cy.nodes('.module-node').layout({
+      name: 'preset', positions: (node) => ({ x: node.data('x'), y: node.data('y') }), fit: false,
+    }).run();
+    _cy.fit(undefined, 40);
+    return;
+  }
   _cy.layout(_cyLayout(name)).run();
 }
 

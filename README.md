@@ -144,6 +144,9 @@ Requires the `viewer` extra (`pip install "archilens[viewer]"`). Opens a dark-th
 `http://127.0.0.1:8765`. It binds to loopback by default; `--host 0.0.0.0` exposes it to your network, and
 the viewer has no authentication, so only do that on a trusted network. It includes:
 - Sidebar navigation across all four diagram levels
+- **A layered module graph**: a module sits above the modules it depends on, so entry points are at the
+  top and the foundations at the bottom, and each business capability is a column. Nothing overlaps.
+  Force-directed, tree, grid and circle layouts are one menu away
 - **Click any module** in the L1 diagram to drill into its L2 component view
 - **Zoom controls** (−/+/Fit/1:1), **mouse-wheel zoom**, and **click-drag pan**
 - Search/filter sidebar for large repos
@@ -650,7 +653,8 @@ archilens/
 │   │   └── diff_report.py        # The diff report / PR comment (Markdown + Mermaid)
 │   ├── viewer/
 │   │   ├── __init__.py
-│   │   └── app.py                # Flask SPA with zoom/pan, drill-down
+│   │   ├── app.py                # Flask SPA with zoom/pan, drill-down
+│   │   └── layout.py             # Where each module goes on the module graph
 │   ├── mcp/
 │   │   ├── server.py             # MCP server: architecture tools for coding agents
 │   │   └── cache.py              # SQLite snapshot cache
