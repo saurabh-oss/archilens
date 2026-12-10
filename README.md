@@ -5,6 +5,7 @@
 ArchiLens analyses your codebase and generates interactive, hierarchical architecture diagrams — from system-level context down to runtime process flows. Think of it as **Google Maps for codebases**: zoom from continents (system architecture) to cities (class-level components).
 
 🌐 **Website**: https://saurabh-oss.github.io/archilens/  
+🏗️ **How it's built**: https://saurabh-oss.github.io/archilens/architecture.html  
 📦 **Repository**: https://github.com/saurabh-oss/archilens  
 🧩 **GitHub Action**: https://github.com/marketplace/actions/archilens-architecture-analysis
 
@@ -662,6 +663,7 @@ archilens/
 │       └── archilens.example.yml # Annotated config written by `archilens init`
 ├── docs/
 │   ├── index.html                # GitHub Pages landing site
+│   ├── architecture.html         # How ArchiLens is built: pipeline, decisions, its own diagram
 │   └── configs/                  # Example configs: Spring, Django, NestJS
 ├── scripts/
 │   └── render_check.py           # Renders every diagram format with the official tools (CI)
