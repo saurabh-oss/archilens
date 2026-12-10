@@ -7,6 +7,23 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **The viewer's module graph piled modules on top of one another.** Its force-directed layout ran
+  with gravity at 80 times the default, which pulled every module into the centre, and capability
+  boxes overlapped each other. The graph now opens on a layered layout computed on the server:
+  - **Rows are dependency depth:** a module sits above the modules it depends on, so entry points
+    are at the top, the foundations at the bottom, and arrows point down. Modules on a dependency
+    cycle share a row.
+  - **Columns are capabilities:** each capability is a lane whose box spans the rows its modules
+    occupy. Modules with no capability share a lane without a box.
+  - **Nothing overlaps, by construction,** and the picture is the same on every load. Measured in
+    a browser on ArchiLens, Django, NestJS and Now in Android (100 modules): no overlapping boxes,
+    where the force layout had 8 to 14 overlapping pairs on the larger three.
+- A module's box is sized to its label, which now shows its lines of code on a second line. Boxes
+  used to be sized by lines of code, so a long name ran outside a small box.
+- The force-directed layout is still in the menu, with sane settings; a capability that matches no
+  module no longer draws an empty box.
+
 ---
 
 ## [0.19.0] — 2026-12-08
